@@ -298,9 +298,10 @@ impl ProviderRegistry {
         table.cloned().unwrap_or_default()
     }
 
-    pub(crate) fn learn_flow_spatial(&mut self, request: &QueryRequest, chosen: &WordItem) {
+    pub(crate) fn learn_flow_spatial(&mut self, request: &QueryRequest, chosen: &WordItem,
+        retry: Option<&crate::touch::feedback::RetryTouch>, now: crate::time::Instant) {
         if let Some(quanpin) = &mut self.quanpin {
-            quanpin.learn_flow_spatial(request, chosen);
+            quanpin.learn_flow_spatial(request, chosen, retry, now);
         }
     }
 

@@ -157,6 +157,8 @@ pub(super) struct InputSession {
     pub date_time_menu_page: Option<Vec<WordItem>>,
     /// 触屏宿主为下一次 `character` 送来的按下点（`Session::set_key_touch`），只在 `dispatch_character` 把这一键交给方案之前用掉；其余路径一律丢掉。
     pub pending_touch: Option<KeyTouch>,
+    /// 当前组字中最后一次退格的临时反馈；仅普通全拼、启用学习时记录。
+    pub(super) flow_retry: Option<crate::touch::feedback::RetryTouch>,
 }
 
 impl InputSession {
@@ -281,6 +283,7 @@ impl InputSession {
             canonical_phrase_engine: None,
             conversion: None,
             pending_touch: None,
+            flow_retry: None,
             journal_path: journal,
             paths,
         });
@@ -383,6 +386,13 @@ impl InputSession {
     }
 
     pub(super) fn dispatch_character(&mut self, value: u8, shift_only: bool) -> KeyResult {
+        if !self.learning_enabled || !value.is_ascii_lowercase() || shift_only
+            || self.local_mode != LocalInputMode::None || self.dedicated_english
+            || self.caret.is_some() || self.conversion.is_some()
+            || self.flow_retry.as_ref().is_some_and(|r| r.expired(self.steady_now()))
+        {
+            self.flow_retry = None;
+        }
         // 触点只交给下面写进 26 键组字的那一次 `handle_key`；在那之前返回的路径（改字、光标处插入、本地模式、网址）都用不到它。
         let touch = self.pending_touch.take();
         // 改字时能写进组字的键先退出改字再照常键入；数字和空格等留给候选选择，宿主或 runtime 再按选择处理。
@@ -1001,6 +1011,9 @@ impl InputSession {
 
     /// input_session.cpp:294-406.
     pub fn handle_command(&mut self, command: Command) -> KeyResult {
+        if !matches!(command, Command::Backspace | Command::CommitCandidate) {
+            self.flow_retry = None;
+        }
         // 「📅日期」页上只有 CommitCandidate（空格）算选词：选中页里的一条格式上屏；其余命令都先换回原来那一屏再照常处理。
         if command != Command::CommitCandidate {
             self.exit_date_time_menu();
@@ -1117,7 +1130,7 @@ impl InputSession {
                 KeyResult::handled()
             }
             Command::Backspace => self.backspace(),
-            Command::CommitCandidate => self.commit(0),
+            Command::CommitCandidate => self.commit_with_flow_feedback(0),
             // `CommitRawWithoutLearning` 到不了组字（`Session::command` 已经换掉），与 `CommitRaw` 同列只为穷尽。
             Command::CommitRaw | Command::CommitRawWithoutLearning => self.commit_raw(),
             Command::CommitReading => {
@@ -1771,6 +1784,7 @@ impl InputSession {
 
     /// Clears caret, phrase progress, pending sequence, local mode, dedicated preedit and caches; returns from temporary Japanese.
     pub fn reset_composition(&mut self) {
+        self.flow_retry = None;
         self.glide_candidates = None;
         self.glide_selection_pending = false;
         self.date_time_menu_page = None;
@@ -1811,6 +1825,7 @@ impl InputSession {
 
     /// Resets the chain and recomputes when the list was personally reranked.
     pub fn reset_commit_context(&mut self) {
+        self.flow_retry = None;
         self.helpcode_entry = None;
         self.end_uppercase_run();
         self.chain.reset();
@@ -2348,6 +2363,7 @@ impl InputSession {
     }
 
     fn backspace(&mut self) -> KeyResult {
+        self.flow_retry = None;
         if self
             .caret
             .is_some_and(|caret| caret < self.editing_text_len())
@@ -2384,6 +2400,10 @@ impl InputSession {
             self.invalidate_online_requests();
             self.local_preedit.pop();
             return KeyResult::handled().with_diagnostic(self.update_local_candidates());
+        }
+        if self.learning_enabled && self.caret.is_none() && self.conversion.is_none() {
+            self.flow_retry = crate::touch::feedback::RetryTouch::capture(
+                self.engine.request(), self.steady_now());
         }
         self.engine.handle_key(SchemeKey::Backspace);
         self.update_mixed_candidates();

@@ -215,6 +215,9 @@ impl Session {
     pub fn set_key_geometry(&mut self, geometry: Option<Arc<KeyGeometry>>) {
         // 待用触点是按旧几何量出来的，交给新几何解释没有意义。
         self.input.pending_touch = None;
+        if self.input.engine.request().key_geometry.as_deref() != geometry.as_deref() {
+            self.input.flow_retry = None;
+        }
         self.input.engine.set_key_geometry(geometry);
     }
 
@@ -528,28 +531,7 @@ impl Session {
             self.predict_after_commit(selected, &result);
             return result;
         }
-        // 只有明确选词且整段实际提交成功时才提供高置信训练标签。
-        // 不在原始键入、自动上屏或隐私/禁学习会话中更新模型。
-        let spatial_sample = if self.input.learning_enabled
-            && !self.input.dedicated_english
-            && self.input.local_mode == LocalInputMode::None
-            && self.key_grid.is_none()
-            && self.input.engine.request().scheme == SchemeType::Quanpin
-            && !self.input.engine.request().key_touches.is_empty()
-        {
-            self.snapshot().candidates.get(index).cloned()
-                .map(|candidate| (self.input.engine.request().clone(), candidate))
-        } else {
-            None
-        };
         let result = self.input.select_candidate(index);
-        if let Some((request, candidate)) = spatial_sample {
-            if !self.input.has_composition()
-                && result.commit.as_deref() == Some(candidate.word.as_str())
-            {
-                self.input.engine.learn_flow_spatial(&request, &candidate);
-            }
-        }
         self.predict_after_commit(selected, &result);
         result
     }
@@ -880,6 +862,7 @@ impl Session {
 
     /// 设置前缀解码的组字光标（overlays.md §7.6）；位置限制在可编辑范围，不能越过本地模式的入口标记。`None` 回到末尾，九键组码时无操作。
     pub fn set_caret(&mut self, caret: Option<usize>) {
+        self.input.flow_retry = None;
         self.candidates_may_change();
         self.prediction.clear();
         self.input.pending_touch = None;

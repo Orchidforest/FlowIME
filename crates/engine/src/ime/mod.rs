@@ -267,8 +267,9 @@ impl ImeSession {
         &self.state.request
     }
 
-    pub(crate) fn learn_flow_spatial(&mut self, request: &QueryRequest, chosen: &WordItem) {
-        self.registry.learn_flow_spatial(request, chosen);
+    pub(crate) fn learn_flow_spatial(&mut self, request: &QueryRequest, chosen: &WordItem,
+        retry: Option<&crate::touch::feedback::RetryTouch>, now: crate::time::Instant) {
+        self.registry.learn_flow_spatial(request, chosen, retry, now);
     }
 
     pub fn preedit(&self) -> &str {

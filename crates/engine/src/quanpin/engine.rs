@@ -161,8 +161,9 @@ impl QuanpinEngine {
         )
     }
 
-    pub(crate) fn learn_flow_spatial(&mut self, request: &QueryRequest, chosen: &WordItem) {
-        self.flow_spatial.learn(request, chosen);
+    pub(crate) fn learn_flow_spatial(&mut self, request: &QueryRequest, chosen: &WordItem,
+        retry: Option<&crate::touch::feedback::RetryTouch>, now: crate::time::Instant) {
+        self.flow_spatial.learn(request, chosen, retry, now);
     }
 
     pub fn clear_online_candidates(&mut self, source: CandidateSource) {

@@ -109,37 +109,83 @@ impl PersonalSpatial {
         self.since_fit = 0;
     }
 
-    /// 保守准入：仅学习显式选中、完整上屏且字面拼音完全一致的候选。
-    /// 暂不从纠错或撤销推断标签，避免循环自证；不把此处当作最终文本核对。
-    pub(super) fn learn(&mut self, request: &QueryRequest, chosen: &WordItem) {
+    /// 明确选词是监督信号：字面和纠错候选都可提供标签，但简拼、补全、
+    /// 模糊音、部分上屏以及对齐有歧义的样本不参与学习。
+    pub(super) fn learn(&mut self, request: &QueryRequest, chosen: &WordItem,
+        retry: Option<&crate::touch::feedback::RetryTouch>, now: crate::time::Instant)
+    {
         let Some(geometry) = request.key_geometry.as_deref() else { return };
         let Some(rects) = geometry.flow_rects() else { return };
         let raw = request.raw_input.as_str();
+        let canonical = chosen.canonical_pinyin.as_str();
         if request.scheme != SchemeType::Quanpin || !request.valid
             || raw.is_empty() || raw.len() > MAX_INPUT
             || request.raw_input_with_cases != raw
             || !raw.bytes().all(|b| b.is_ascii_lowercase())
             || request.key_touches.len() != raw.len()
             || request.key_touches.iter().any(Option::is_none)
-            || !chosen.corrected_from.is_empty() || chosen.fuzzy
-            || !(chosen.source.is_dictionary() || chosen.sentence_association)
-            || !folded_eq(&chosen.canonical_pinyin, raw)
-            || !folded_eq(&chosen.pinyin, raw)
-            || !is_complete_pinyin_input(raw)
-            || chosen.canonical_pinyin.split('\'').count() != chosen.word.chars().count()
+            || chosen.scheme != SchemeType::Quanpin || chosen.fuzzy
+            || !(chosen.source.is_dictionary() || chosen.sentence_association && !chosen.source.is_online())
+            || canonical.is_empty()
+            || canonical.split('\'').count() != chosen.word.chars().count()
+            || !canonical.split('\'').all(crate::pinyin::syllables::is_intact)
             || crate::text::count_han_chars(&chosen.word) != chosen.word.chars().count()
+        { return; }
+
+        let target: Vec<u8> = canonical.bytes().filter(|&b| b != b'\'').collect();
+        let literal = raw.as_bytes() == target.as_slice();
+        if literal {
+            if !chosen.corrected_from.is_empty() || !folded_eq(&chosen.pinyin, raw) {
+                return;
+            }
+        } else if chosen.corrected_from.is_empty()
+            || !folded_eq(&chosen.corrected_from, raw)
         {
+            // 词典补全、简拼、联想等不是可靠的打错证据。
             return;
         }
+        let Some(alignment) = crate::touch::feedback::align(raw.as_bytes(), &target) else { return };
+        // 先校验所有错键的物理合理性。远键更可能是改口或错误候选，
+        // 不能借它训练同一条样本的其它字母。
+        let mut observations = Vec::with_capacity(raw.len() + 1);
+        for ((pressed, touch), intended) in raw.bytes().zip(&request.key_touches).zip(alignment.intended) {
+            let Some(intended) = intended else { continue };
+            let Some(touch) = *touch else { return };
+            let Some(observation) = Self::observation(geometry, rects, pressed, intended, touch) else { return };
+            observations.push(observation);
+        }
+        if let Some((pressed, intended, touch)) = retry.and_then(|r| r.label(request, &target, now)) {
+            if let Some(observation) = Self::observation(geometry, rects, pressed, intended, touch) {
+                observations.push(observation);
+            }
+        }
+        if observations.is_empty() { return; }
         self.bind(rects);
-        for (letter, touch) in raw.bytes().zip(&request.key_touches) {
-            let i = usize::from(letter - b'a');
-            let Some(point) = touch.and_then(|t| geometry.flow_point(letter, t)) else { continue };
-            let [cx, cy, w, h] = rects[i];
-            self.add(i, f64::from((point.0 - cx) / w), f64::from((point.1 - cy) / h));
+        for (key, dx, dy) in observations {
+            self.add(key, dx, dy);
         }
         if self.since_fit >= REFIT_EVERY && self.total() >= MIN_TRAINING {
             self.refit();
+        }
+    }
+
+    fn observation(geometry: &crate::touch::KeyGeometry, rects: &[KeyRect; 26],
+        pressed: u8, intended: u8, touch: crate::touch::KeyTouch) -> Option<(usize, f64, f64)>
+    {
+        if !intended.is_ascii_lowercase() || !pressed.is_ascii_lowercase() { return None; }
+        let point = geometry.flow_point(pressed, touch)?;
+        let key = usize::from(intended - b'a');
+        let [cx, cy, w, h] = rects[key];
+        let dx = f64::from((point.0 - cx) / w);
+        let dy = f64::from((point.1 - cy) / h);
+        // 对齐与标签不等于触点一定正确：排除离目标键心过远的触点。
+        // 采用独立于当前模型的几何门槛，避免模型只学习自己已相信的答案。
+        if dx.is_finite() && dy.is_finite() && dx.abs() <= 1.0 && dy.abs() <= 1.0
+            && dx * dx + dy * dy <= 1.0
+        {
+            Some((key, dx, dy))
+        } else {
+            None
         }
     }
 
@@ -405,14 +451,93 @@ mod tests {
         let (_, request) = touched("lan", -5);
         let chosen = WordItem::new("lan", "蓝", 100, crate::types::CandidateSource::Database, "lan");
         let mut model = PersonalSpatial::default();
-        for _ in 0..100 { model.learn(&request, &chosen); }
+        for _ in 0..100 { model.learn(&request, &chosen, None, crate::time::Instant::now()); }
         assert_eq!(model.total(), 300);
         let rects = request.key_geometry.as_ref().unwrap().flow_rects().unwrap();
         assert!(model.offset(rects, usize::from(b'l' - b'a')).0 < -0.05);
         let mut corrected = chosen;
         corrected.corrected_from = "lan".into();
-        model.learn(&request, &corrected);
+        model.learn(&request, &corrected, None, crate::time::Instant::now());
         assert_eq!(model.total(), 300);
+    }
+
+    #[test]
+    fn flow_spatial_learns_intended_key_from_explicit_correction() {
+        let (_, request) = touched("lan", -9);
+        let mut chosen = WordItem::new("lan", "看", 100, crate::types::CandidateSource::Database, "kan");
+        chosen.corrected_from = "lan".into();
+        let mut model = PersonalSpatial::default();
+        let now = crate::time::Instant::now();
+        model.learn(&request, &chosen, None, now);
+        assert_eq!(model.total(), 3);
+        let bucket = model.buckets.back().unwrap();
+        let k = usize::from(b'k' - b'a');
+        let l = usize::from(b'l' - b'a');
+        assert_eq!(bucket.keys[k].n, 1);
+        assert_eq!(bucket.keys[l].n, 0);
+        assert!(bucket.keys[k].sx > 0.5 && bucket.keys[k].sx < 0.6);
+        // Same spelling without actual correction provenance is a completion, not a label.
+        chosen.corrected_from.clear();
+        model.learn(&request, &chosen, None, now);
+        assert_eq!(model.total(), 3);
+        chosen.corrected_from = "lan".into();
+        chosen.fuzzy = true;
+        model.learn(&request, &chosen, None, now);
+        assert_eq!(model.total(), 3);
+    }
+
+    #[test]
+    fn flow_spatial_learns_confirmed_backspace_retry_only_once() {
+        let (mut scheme, _) = touched("nil", -9);
+        let old = scheme.build_request();
+        let now = crate::time::Instant::now();
+        let retry = crate::touch::feedback::RetryTouch::capture(&old, now).unwrap();
+        scheme.handle_key(SchemeKey::Backspace);
+        scheme.set_pending_touch(Some(KeyTouch { dx: 0, dy: 0, copy: 0 }));
+        scheme.handle_key(SchemeKey::Letter(b'o'));
+        let request = scheme.build_request();
+        // A retyped letter followed by valid full pinyin and final Han selection is required.
+        // "nio" is not a complete valid reading for this candidate, so use a valid retry below.
+        assert!(retry.label(&request, b"nih", now).is_none());
+        let (mut scheme, _) = touched("lal", -9);
+        let old = scheme.build_request();
+        let retry = crate::touch::feedback::RetryTouch::capture(&old, now).unwrap();
+        scheme.handle_key(SchemeKey::Backspace);
+        scheme.set_pending_touch(Some(KeyTouch { dx: 0, dy: 0, copy: 0 }));
+        scheme.handle_key(SchemeKey::Letter(b'o'));
+        // "lao": l is not near o at this offset, hence the deleted sample must be rejected.
+        let request = scheme.build_request();
+        let chosen = WordItem::new("lao", "老", 100, crate::types::CandidateSource::Database, "lao");
+        let mut model = PersonalSpatial::default();
+        model.learn(&request, &chosen, Some(&retry), now);
+        assert_eq!(model.total(), 3);
+        let (mut scheme, _) = touched("jiu", 0);
+        // Replace u by i, with the old tap near i.
+        scheme.handle_key(SchemeKey::Backspace);
+        scheme.set_pending_touch(Some(KeyTouch { dx: 9, dy: 0, copy: 0 }));
+        scheme.handle_key(SchemeKey::Letter(b'u'));
+        let retry = crate::touch::feedback::RetryTouch::capture(&scheme.build_request(), now).unwrap();
+        scheme.handle_key(SchemeKey::Backspace);
+        scheme.set_pending_touch(Some(KeyTouch { dx: 0, dy: 0, copy: 0 }));
+        scheme.handle_key(SchemeKey::Letter(b'i'));
+        let request = scheme.build_request();
+        // "jii" has no complete canonical reading; do not infer a label.
+        let invalid = WordItem::new("jii", "机", 100, crate::types::CandidateSource::Database, "ji");
+        model.learn(&request, &invalid, Some(&retry), now);
+        assert_eq!(model.total(), 3);
+        let (mut scheme, _) = touched("shao", 0);
+        scheme.handle_key(SchemeKey::Backspace);
+        scheme.set_pending_touch(Some(KeyTouch { dx: -9, dy: 0, copy: 0 }));
+        scheme.handle_key(SchemeKey::Letter(b'o'));
+        let retry = crate::touch::feedback::RetryTouch::capture(&scheme.build_request(), now).unwrap();
+        scheme.handle_key(SchemeKey::Backspace);
+        scheme.set_pending_touch(Some(KeyTouch { dx: 0, dy: 0, copy: 0 }));
+        scheme.handle_key(SchemeKey::Letter(b'i'));
+        let request = scheme.build_request();
+        let chosen = WordItem::new("shai", "晒", 100, crate::types::CandidateSource::Database, "shai");
+        model.learn(&request, &chosen, Some(&retry), now);
+        assert_eq!(model.total(), 8, "four correct taps plus one confirmed deleted neighbor");
+        assert!(retry.label(&request, b"shai", now + std::time::Duration::from_secs(9)).is_none());
     }
 
     #[test]

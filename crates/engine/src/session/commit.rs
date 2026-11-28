@@ -57,7 +57,30 @@ impl InputSession {
             self.enter_url_mode(text);
             return KeyResult::handled();
         }
-        self.commit(index)
+        self.commit_with_flow_feedback(index)
+    }
+
+    /// Explicit user selection (tap, candidate number or space). Automatic
+    /// composition finish still calls commit directly and never supplies a label.
+    pub(super) fn commit_with_flow_feedback(&mut self, index: usize) -> KeyResult {
+        let sample = if self.learning_enabled && !self.dedicated_english
+            && self.local_mode == LocalInputMode::None && self.caret.is_none()
+            && self.conversion.is_none() && self.glide_candidates.is_none()
+            && self.engine.request().scheme == SchemeType::Quanpin
+            && !self.engine.request().key_touches.is_empty()
+        {
+            self.candidates().get(index).cloned()
+                .map(|candidate| (self.engine.request().clone(), candidate))
+        } else { None };
+        let retry = self.flow_retry.take();
+        let result = self.commit(index);
+        if let Some((request, candidate)) = sample {
+            if !self.has_composition() && result.commit.as_deref() == Some(candidate.word.as_str()) {
+                let now = self.steady_now();
+                self.engine.learn_flow_spatial(&request, &candidate, retry.as_ref(), now);
+            }
+        }
+        result
     }
 
     pub(super) fn select_candidate_edge(&mut self, index: usize, edge: CandidateEdge) -> KeyResult {

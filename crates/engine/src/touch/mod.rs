@@ -346,5 +346,7 @@ fn distance_squared((ax, ay): (f32, f32), (bx, by): (f32, f32)) -> f32 {
     (ax - bx) * (ax - bx) + (ay - by) * (ay - by)
 }
 
+pub(crate) mod feedback;
+
 #[cfg(test)]
 mod tests;
