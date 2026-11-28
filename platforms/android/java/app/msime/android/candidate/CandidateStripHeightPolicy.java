@@ -7,8 +7,14 @@ public final class CandidateStripHeightPolicy {
     private CandidateStripHeightPolicy() { }
 
     public static int designHeightDp(int glossRows) {
-        return glossRows <= 0 ? PLAIN_LINE_DP
-            : ImeToolbar.CANDIDATE_LINE_DP + (glossRows - 1) * ImeToolbar.EXTRA_GLOSS_ROW_DP;
+        return designHeightDp(glossRows, AppEdition.current().isFlow());
+    }
+
+    /** FlowIME 默认候选条按触摸目标而不是仅按文字高度设计。 */
+    public static int designHeightDp(int glossRows, boolean flow) {
+        int plain = flow ? 48 : PLAIN_LINE_DP;
+        int gloss = flow ? 48 : ImeToolbar.CANDIDATE_LINE_DP;
+        return glossRows <= 0 ? plain : gloss + (glossRows - 1) * ImeToolbar.EXTRA_GLOSS_ROW_DP;
     }
 
     /** `contentHeightDp` 是含释义和回退字体的实际候选标签排版高度。 */

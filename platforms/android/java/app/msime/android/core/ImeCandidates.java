@@ -116,7 +116,7 @@ final class ImeCandidates {
         ViewPolicy.setTextColor(button, candidateTextColors);
         applyCandidateTypeface(button);
         // 候选条只有触控下限，不取皮肤的 itemMinWidth（见 CandidateAppearance.STRIP_CHIP_MIN_WIDTH_DP）。
-        ViewPolicy.setMinimumWidth(button, s.pixels(CandidateAppearance.STRIP_CHIP_MIN_WIDTH_DP));
+        ViewPolicy.setMinimumWidth(button, s.pixels(CandidateAppearance.stripChipMinWidthDp(AppEdition.current().isFlow())));
         ViewPolicy.clearMinimumHeight(button);
         int horizontal = candidateLayout == null || !Double.isFinite(candidateLayout.itemPaddingRight)
             ? 11 : (int) Math.ceil(candidateLayout.itemPaddingRight);

@@ -719,7 +719,8 @@ def check_android(errors: list[str], editions: list[dict]) -> None:
     main_method = without_subtype_label(ANDROID_ROOT / "res/xml/method.xml")
     main_locales = subtype_locales(ANDROID_ROOT / "res/xml/method.xml")
     for edition_id, entry, section in sections:
-        name = entry["display_name"]["zh-Hans"]
+        # FlowIME 只改 Android 拼音版的品牌，其余平台的显示名保留。
+        name = "FlowIME" if edition_id == "pinyin" else entry["display_name"]["zh-Hans"]
         if edition_id == FULL:
             if section != FULL_ANDROID:
                 errors.append(f"edition full: platforms.android must be the identifiers the product ships with today: {FULL_ANDROID}")
@@ -730,7 +731,7 @@ def check_android(errors: list[str], editions: list[dict]) -> None:
                 errors.append(f"edition full: app_name in platforms/android/res/values/strings.xml must be {name!r}")
             check_stylus_handwriting(errors, edition_id, entry, ANDROID_ROOT / "res/xml/method.xml")
             continue
-        expected = {"application_id": f"{FULL_ANDROID['application_id']}.{edition_id}", "apk_name": f"{FULL_ANDROID['apk_name']}-{edition_id}"}
+        expected = {"application_id": "app.flowime.android" if edition_id == "pinyin" else f"{FULL_ANDROID['application_id']}.{edition_id}", "apk_name": f"{FULL_ANDROID['apk_name']}-{edition_id}"}
         for key, value in expected.items():
             if section[key] != value:
                 errors.append(f"edition {edition_id}: platforms.android.{key} must be {value!r}, found {section[key]!r}")

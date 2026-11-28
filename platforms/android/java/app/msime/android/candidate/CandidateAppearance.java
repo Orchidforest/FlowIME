@@ -22,6 +22,11 @@ public final class CandidateAppearance {
      */
     public static final int STRIP_CHIP_MIN_WIDTH_DP = 30;
 
+    /** 单字候选也保留足够的点击宽度；长词依旧按内容增长。 */
+    public static int stripChipMinWidthDp(boolean flow) {
+        return flow ? 44 : STRIP_CHIP_MIN_WIDTH_DP;
+    }
+
     /** 共享偏好 `candidate_font_size` 和 `candidate_preedit_font_size` 的取值范围，与 client-core 的校验一致；设置页的「候选字号」「编码字号」滑块也用它。 */
     public static final int MIN_FONT_SIZE = 12;
     public static final int MAX_FONT_SIZE = 32;

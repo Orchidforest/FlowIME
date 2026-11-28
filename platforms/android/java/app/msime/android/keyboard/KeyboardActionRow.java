@@ -189,6 +189,7 @@ public final class KeyboardActionRow {
         if (touchLayout == KeyboardLayout.JAPANESE_NINE_KEY_LAYOUT
                 || touchLayout == KeyboardLayout.ZHUYIN_NINE_KEY_LAYOUT) return List.of();
         if (touchLayout == KeyboardLayout.HANDWRITING_LAYOUT) return handwritingEntries(globe);
+        if (FlowBottomRowLayout.active(touchLayout, style)) return FlowBottomRowLayout.entries(globe);
         List<DesignEntry> entries = new ArrayList<>(MAX_ROW_ENTRIES + 1);
         if (touchLayout == KeyboardLayout.QUANPIN_NINE_KEY_LAYOUT || touchLayout == KeyboardLayout.STROKE_LAYOUT) {
             // 九键外框以符号键打头；标点在左侧栏里，标准底行不再放逗号。
@@ -520,6 +521,8 @@ public final class KeyboardActionRow {
             reordered.add(after, panel);
             entries = List.copyOf(reordered);
         }
+        if (!symbolFirst && FlowBottomRowLayout.active(sourceLayout, style))
+            entries = FlowBottomRowLayout.numberPad(entries);
         if (languageLeft) entries = languageBeforeSpace(entries);
         return swapLanguageNumber ? swapLanguageNumber(entries) : entries;
     }

@@ -194,12 +194,8 @@ android {
         for (edition in androidEditions) {
             create(edition.id) {
                 dimension = "edition"
-                if (edition.id != "full") {
-                    check(edition.applicationId.startsWith("$baseApplicationId.")) {
-                        "edition ${edition.id}: application_id must be $baseApplicationId.<id>"
-                    }
-                    applicationIdSuffix = edition.applicationId.removePrefix(baseApplicationId)
-                }
+                // FlowIME 的安装身份独立于 Java/JNI namespace，其余版本仍使用原身份。
+                applicationId = edition.applicationId
                 // 宿主运行时由 AppEdition 读这几项（javac 直接编译的那部分代码引用不到生成的 BuildConfig，所以经反射读）：版本 id、本版本的输入方案（逗号分隔，顺序同版本表）、默认方案和是否带临时日语。
                 buildConfigField("String", "EDITION", "\"${edition.id}\"")
                 buildConfigField("String", "EDITION_INPUT_SCHEMES", "\"${edition.inputSchemes.joinToString(",")}\"")

@@ -6285,6 +6285,14 @@ public final class MSIMEInputService extends InputMethodService {
             && bottomRowStyle(layout) == TouchKeyStyle.Row.LONG_SPACE;
     }
 
+    /** FlowIME 的标准 26 键底行：上滑逗号出叹号、句号出问号。网址框保留原先的标点语义。 */
+    boolean flowPunctuationMarks() {
+        int layout = imeLetterRows.drawnTouchLayout();
+        return keyboardLayer == KeyboardLayout.Layer.LETTERS
+            && FlowBottomRowLayout.active(layout, bottomRowStyle(layout))
+            && !uriPeriodPrimary();
+    }
+
     private boolean uriPeriodPrimary() {
         return QuickPunctuationPolicy.uriPeriodPrimary(dedicatedEnglish, editorInputType,
             commaSecondaryPeriod());
@@ -6324,13 +6332,13 @@ public final class MSIMEInputService extends InputMethodService {
         boolean question = handwritingMarksShown();
         if (quickPunctuationButton instanceof KeyHintButton hintButton) {
             int layout = imeLetterRows.drawnTouchLayout();
-            hintButton.setCornerHint(uriPeriodPrimary() ? "," : commaSecondaryPeriod()
+            hintButton.setCornerHint(flowPunctuationMarks() ? symbolFace("!") : uriPeriodPrimary() ? "," : commaSecondaryPeriod()
                 ? (KeyboardActionRow.commaShowsPeriodHint(layout, bottomRowStyle(layout))
                     ? symbolFace(".") : "")
                 : question ? symbolFace("?") : "");
         }
         quickPunctuationButton.setContentDescription("常用标点：" + face
-            + (uriPeriodPrimary() ? "；长按输入逗号" : commaSecondaryPeriod() ? "；长按输入句号"
+            + (flowPunctuationMarks() ? "；上滑输入叹号，长按输入句号" : uriPeriodPrimary() ? "；长按输入逗号" : commaSecondaryPeriod() ? "；长按输入句号"
                 : question ? "；长按输入问号" : "；长按选择常用标点"));
     }
 

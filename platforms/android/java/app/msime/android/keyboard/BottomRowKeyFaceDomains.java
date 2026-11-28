@@ -19,7 +19,7 @@ public final class BottomRowKeyFaceDomains {
     public static KeyFaceDomain comma() {
         Map<KeyFaceSlot, List<String>> texts = new EnumMap<>(KeyFaceSlot.class);
         texts.put(KeyFaceSlot.MAIN, List.of("，", ",", ".", "、"));
-        texts.put(KeyFaceSlot.TOP_RIGHT, List.of("。", ".", "？", "?", ","));
+        texts.put(KeyFaceSlot.TOP_RIGHT, List.of("。", ".", "？", "?", ",", "！", "!"));
         return new KeyFaceDomain(texts);
     }
 
@@ -27,7 +27,7 @@ public final class BottomRowKeyFaceDomains {
     public static KeyFaceDomain period() {
         Map<KeyFaceSlot, List<String>> texts = new EnumMap<>(KeyFaceSlot.class);
         texts.put(KeyFaceSlot.MAIN, List.of("。", ".", PERIOD_BASELINE_REFERENCE));
-        texts.put(KeyFaceSlot.TOP_RIGHT, List.of("！", "!"));
+        texts.put(KeyFaceSlot.TOP_RIGHT, List.of("！", "!", "？", "?"));
         return new KeyFaceDomain(texts);
     }
 

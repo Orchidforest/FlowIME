@@ -72,6 +72,8 @@ public final class AppEdition {
     }
 
     public String id() { return id; }
+    /** FlowIME 从水杉拼音版派生，其他产品 flavor 保留上游行为。 */
+    public boolean isFlow() { return "pinyin".equals(id); }
     public boolean isFull() { return inputSchemes == null; }
     /** 本版本的默认方案，也是偏好里的方案本版本没有时的回退值。 */
     public String defaultScheme() { return defaultScheme; }

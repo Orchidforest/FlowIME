@@ -30,7 +30,7 @@ final class ImeBottomRow {
     private Button emojiButton;
     /** 分离式键盘右半边内侧的第二个空格键；第一次分离时建，换了一套控件（onCreateInputView）时作废重建。 */
     private SpaceKeyFace splitSpace;
-    private boolean bottomCommaSwipeBound;
+    private char bottomCommaSwipeOutput;
     private Button bottomCommaSwipeButton;
 
     ImeBottomRow(MSIMEInputService s) {
@@ -40,25 +40,33 @@ final class ImeBottomRow {
     /** 长空格样式（26 键与 14/18 键）的逗号上滑或下滑输入句号，普通短按和已有长按动作保持原样。 */
     void updateCommaSwipe() {
         if (s.quickPunctuationButton == null) return;
-        boolean enabled = s.commaSwipesPeriod(s.imeLetterRows.drawnTouchLayout());
-        if (enabled == bottomCommaSwipeBound
+        char output = s.flowPunctuationMarks() ? '!' : s.commaSwipesPeriod(s.imeLetterRows.drawnTouchLayout()) ? '.' : '\0';
+        if (output == bottomCommaSwipeOutput
                 && bottomCommaSwipeButton == s.quickPunctuationButton) return;
         if (bottomCommaSwipeButton != null) bottomCommaSwipeButton.setOnTouchListener(null);
         bottomCommaSwipeButton = s.quickPunctuationButton;
-        bottomCommaSwipeBound = enabled;
-        if (enabled) bindCommaSwipe(bottomCommaSwipeButton);
+        bottomCommaSwipeOutput = output;
+        if (output == '!') bindPunctuationSwipe(bottomCommaSwipeButton, '!', SwipeHintPolicy.UP, () -> true);
+        else if (output == '.') bindCommaSwipe(bottomCommaSwipeButton);
     }
 
     /** 数字层的逗号键和字母层共用同一手势。上滑和下滑都输入句号：#9881 要的是下滑，而字母键滑动输入符号默认是上滑（`platform.android.swipe_symbols_direction`），只认下滑时照字母键习惯上滑什么也不出。逗号键没有别的纵向手势，两个方向都接不会冲突。滑出后可滑回 7 dp 以内取消、松手什么都不输入（#11822，{@link SymbolSwipe}），气泡跟着显示句号或把它画淡。 */
     void bindCommaSwipe(Button button) {
+        bindPunctuationSwipe(button, '.', SymbolSwipe.EITHER, () -> true);
+    }
+
+    /** 复用原有带防抖、滑回取消和长按保护的标点滑动状态机。 */
+    private void bindPunctuationSwipe(Button button, char output, String direction,
+            java.util.function.BooleanSupplier enabled) {
         final SymbolSwipe swipe = new SymbolSwipe();
         final int longPress = ViewConfiguration.getLongPressTimeout();
         button.setOnTouchListener((ignored, event) -> {
+            if (!enabled.getAsBoolean()) return false;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN -> {
                     // 门槛是字母键「滑动距离」的出厂值（14 dp，严格大于），不跟那项设置走；不用约 8 dp 的 touch slop：上滑也算之后，点逗号时手指往上带一下就会误出句号。
                     swipe.start(DimensionPolicy.fromPixels(s, event.getX()), DimensionPolicy.fromPixels(s, event.getY()),
-                        SymbolSwipe.EITHER, SwipeHintPolicy.THRESHOLD_DP, true);
+                        direction, SwipeHintPolicy.THRESHOLD_DP, true);
                     return false;
                 }
                 case MotionEvent.ACTION_MOVE -> {
@@ -70,7 +78,7 @@ final class ImeBottomRow {
                             button.cancelLongPress();
                             button.setPressed(false);
                         }
-                        s.imeLetterRows.showSwipePreview(button, s.sendsChinesePunctuation() ? "。" : ".", !swipe.commits());
+                        s.imeLetterRows.showSwipePreview(button, s.symbolFace(String.valueOf(output)), !swipe.commits());
                     }
                     return swipe.engaged();
                 }
@@ -82,7 +90,7 @@ final class ImeBottomRow {
                     if (!commits) return true;
                     s.imeKeyFeedback.playFeedback(button);
                     s.countKey(button);
-                    s.type('.');
+                    s.type(output);
                     return true;
                 }
                 case MotionEvent.ACTION_CANCEL -> {
@@ -550,6 +558,7 @@ final class ImeBottomRow {
                 return true;
             });
             periodButton = s.keyId(period, "Period");
+            bindPunctuationSwipe(period, '?', SwipeHintPolicy.UP, s::flowPunctuationMarks);
         }
         return periodButton;
     }
@@ -606,11 +615,12 @@ final class ImeBottomRow {
         if (periodButton == null) return;
         String periodFace = s.symbolFace(".");
         boolean exclamation = s.handwritingMarksShown();
+        boolean question = s.flowPunctuationMarks();
         // 句号沿用字体里的大小和基线位置，避免放大居中后看起来像圆圈。
         periodButton.setText(periodFace);
-        periodButton.setCornerHint(exclamation
-            ? s.symbolFace("!") : "");
-        periodButton.setContentDescription("按键 " + periodFace + (exclamation ? "；长按输入叹号" : ""));
+        periodButton.setCornerHint(question ? s.symbolFace("?") : exclamation ? s.symbolFace("!") : "");
+        periodButton.setContentDescription("按键 " + periodFace
+            + (question ? "；上滑输入问号" : exclamation ? "；长按输入叹号" : ""));
         // type('.') 没有会话时也会直接上屏字面句点（密码框等），与旁边的逗号键一致。
         ViewPolicy.setEnabled(periodButton, s.connection != null);
     }
