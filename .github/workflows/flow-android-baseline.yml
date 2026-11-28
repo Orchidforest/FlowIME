@@ -33,7 +33,12 @@ jobs:
       - name: Install pinned Android tools
         run: |
           bash platforms/android/install-ndk.sh
-          sdkmanager "platforms;android-36" "build-tools;35.0.0"
+          # GitHub runner 的 sdkmanager 不保证在 PATH 内，沿用上游的绝对路径。
+          if [[ ! -f "$ANDROID_SDK_ROOT/platforms/android-36/android.jar" || ! -x "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" ]]; then
+            { yes || true; } | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;35.0.0"
+          fi
+          test -f "$ANDROID_SDK_ROOT/platforms/android-36/android.jar"
+          test -x "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner"
           bash scripts/rustup-install.sh aarch64-linux-android
           bash platforms/windows/bootstrap-vcpkg.sh
       - name: Resolve Gradle build classpath
