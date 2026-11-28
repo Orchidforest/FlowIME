@@ -187,6 +187,11 @@ impl Session {
 }
 
 impl Session {
+    /// 在本会话剩余时间内停用个性化触点纠错与学习。
+    pub fn pause_flow_spatial_learning(&mut self) {
+        self.inner.pause_flow_spatial_learning();
+    }
+
     /// 隐私输入立即关闭联想，不等待会话按偏好重建。
     pub fn set_prediction_allowed(&mut self, allowed: bool) {
         self.inner.set_prediction_allowed(allowed);

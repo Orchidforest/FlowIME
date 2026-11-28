@@ -36,6 +36,8 @@ public final class KeyHintWidthPolicy {
             mainWidth = Math.max(mainWidth, (float) mainMeasure.applyAsDouble(lower.toUpperCase(java.util.Locale.ROOT)));
             for (String hint : new String[] {LetterHintTable.hint(lower), LetterHintTable.hint(lower, true),
                     LetterHintTable.face(lower, true),
+                    LetterHintTable.hint(lower, true, true),
+                    LetterHintTable.face(lower, false, false, true, ChineseSymbolFaces.Marks.DEFAULT, true),
                     LetterHintTable.face(lower, true, ChineseSymbolFaces.Marks.of("corner", "hollow"))})
                 cornerWidth = Math.max(cornerWidth, (float) cornerMeasure.applyAsDouble(hint));
         }

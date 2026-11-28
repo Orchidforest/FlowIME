@@ -298,6 +298,12 @@ impl ProviderRegistry {
         table.cloned().unwrap_or_default()
     }
 
+    pub(crate) fn disable_flow_spatial_storage(&mut self) {
+        if let Some(quanpin) = &mut self.quanpin {
+            quanpin.disable_flow_spatial_storage();
+        }
+    }
+
     pub(crate) fn learn_flow_spatial(&mut self, request: &QueryRequest, chosen: &WordItem,
         retry: Option<&crate::touch::feedback::RetryTouch>, now: crate::time::Instant) {
         if let Some(quanpin) = &mut self.quanpin {

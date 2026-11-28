@@ -20,12 +20,16 @@ public final class EnglishLetterHoldPolicy {
     private EnglishLetterHoldPolicy() { }
 
     public static List<String> choices(String input) {
+        return choices(input, false);
+    }
+
+    public static List<String> choices(String input, boolean flow) {
         if (input == null || input.length() != 1) return List.of();
         char letter = input.toLowerCase(Locale.ROOT).charAt(0);
         if (letter < 'a' || letter > 'z') return List.of();
         List<String> choices = new ArrayList<>();
         choices.add(String.valueOf(Character.toUpperCase(letter)));
-        String hint = LetterHintTable.hint(String.valueOf(letter), true);
+        String hint = LetterHintTable.hint(String.valueOf(letter), true, flow);
         if (hint != null) choices.add(hint);
         if (hint != null && hint.length() == 1 && hint.charAt(0) >= '0' && hint.charAt(0) <= '9') {
             int digit = hint.charAt(0) - '0';

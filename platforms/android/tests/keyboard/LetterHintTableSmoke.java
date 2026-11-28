@@ -21,6 +21,26 @@ public final class LetterHintTableSmoke {
             "non-letters have no hint");
         check(!LetterHintTable.hasHint("，") && LetterHintTable.hasHint("m"), "hasHint");
 
+        String[] keys = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
+        String[] symbols = {"1234567890", "~@#$%&*()", ",/-_:;、"};
+        String[] chineseSymbols = {"1234567890", "~@#$%&*（）", "，/-_：；、"};
+        var marks = app.msime.android.ChineseSymbolFaces.Marks.of("corner", "hollow", true, true);
+        for (int row = 0; row < keys.length; row++) {
+            for (int column = 0; column < keys[row].length(); column++) {
+                String key = keys[row].substring(column, column + 1);
+                String symbol = symbols[row].substring(column, column + 1);
+                check(symbol.equals(LetterHintTable.hint(key, false, true)), "FlowIME 副键 " + key);
+                check(symbol.equals(LetterHintTable.hint(key.toUpperCase(java.util.Locale.ROOT), true, true)),
+                    "FlowIME 英文副键 " + key);
+                check(chineseSymbols[row].substring(column, column + 1).equals(
+                    LetterHintTable.face(key, false, false, true, marks, true)), "FlowIME 中文角标 " + key);
+                check(app.msime.android.EnglishLetterHoldPolicy.choices(key, true).contains(symbol),
+                    "英文长按和滑动使用相同的副键 " + key);
+                check(LetterHintTable.flowRoutesThroughEngine(symbol) == ",:;()".contains(symbol),
+                    "FlowIME 标点路由 " + key);
+            }
+        }
+
         // 中文标点只转写 ( ) " ? !，X/C 的语言模式独立于标点开关。
         java.util.Map<String, String> chinese = java.util.Map.of(
             "j", "（", "k", "）", "l", "“", "v", "？", "b", "！");

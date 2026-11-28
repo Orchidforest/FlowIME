@@ -17,17 +17,26 @@ public final class FlowBottomRowLayout {
         return layout == KeyboardLayout.STANDARD_TOUCH_LAYOUT && style == TouchKeyStyle.Row.STANDARD;
     }
 
-    /** 空格吸收剩余宽度；系统需要地球键时保留其入口。 */
+    // 参考图宽 930 px。字母中心间距约 91.4 px，与两侧各约 8 px 内缩的现有字母网格吻合。
+    // 底行看不见键帽边界：用可见键面中心反推一组连续格的边，而不是把字形宽度当点击区域。
+    // 参考格边 x：8 | 140 | 264 | 344 | 592 | 688 | 782 | 922。
+    static final int REFERENCE_INNER_WIDTH = 914;
+
+    private static DesignEntry referenceEntry(DesignSlot slot, int span) {
+        return new DesignEntry(slot, span * KeyboardActionRow.ROW_SHARES / REFERENCE_INNER_WIDTH);
+    }
+
+    /** 系统真正需要地球键时，从左侧两个功能键分宽，保持两个标点、空格、符和回车不动。 */
     public static List<DesignEntry> entries(boolean globe) {
         List<DesignEntry> row = new ArrayList<>();
-        row.add(new DesignEntry(DesignSlot.LAYER, KeyboardActionRow.DESIGN_LAYER_WEIGHT));
-        if (globe) row.add(new DesignEntry(DesignSlot.GLOBE, KeyboardActionRow.DESIGN_GLOBE_WEIGHT));
-        row.add(new DesignEntry(DesignSlot.LANGUAGE, KeyboardActionRow.DESIGN_LANGUAGE_WEIGHT));
-        row.add(new DesignEntry(DesignSlot.COMMA, KeyboardActionRow.DESIGN_PUNCTUATION_WEIGHT));
-        row.add(new DesignEntry(DesignSlot.SPACE, globe ? 2f : 3f));
-        row.add(new DesignEntry(DesignSlot.PERIOD, KeyboardActionRow.DESIGN_PUNCTUATION_WEIGHT));
-        row.add(new DesignEntry(DesignSlot.SYMBOL_PANEL, KeyboardActionRow.DESIGN_SYMBOL_PANEL_WEIGHT));
-        row.add(new DesignEntry(DesignSlot.RETURN, KeyboardActionRow.DESIGN_RETURN_WEIGHT));
+        row.add(referenceEntry(DesignSlot.LAYER, globe ? 85 : 132));
+        if (globe) row.add(referenceEntry(DesignSlot.GLOBE, 80));
+        row.add(referenceEntry(DesignSlot.LANGUAGE, globe ? 91 : 124));
+        row.add(referenceEntry(DesignSlot.COMMA, 80));
+        row.add(referenceEntry(DesignSlot.SPACE, 248));
+        row.add(referenceEntry(DesignSlot.PERIOD, 96));
+        row.add(referenceEntry(DesignSlot.SYMBOL_PANEL, 94));
+        row.add(referenceEntry(DesignSlot.RETURN, 140));
         return List.copyOf(row);
     }
 

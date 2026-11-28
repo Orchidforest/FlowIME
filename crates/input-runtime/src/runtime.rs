@@ -877,6 +877,11 @@ impl<E: InputEngine> Runtime<E> {
         self.refresh()
     }
 
+    /// 暂停触点学习，不改变当前组字内容。
+    pub fn pause_flow_spatial_learning(&mut self) {
+        self.engine.pause_flow_spatial_learning();
+    }
+
     /// 更新即时隐私门禁，并使之前显示的联想候选身份过期。
     pub fn set_prediction_allowed(&mut self, allowed: bool) -> Result<(), RuntimeError> {
         self.advance()?;

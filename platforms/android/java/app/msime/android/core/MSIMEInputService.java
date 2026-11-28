@@ -6293,6 +6293,25 @@ public final class MSIMEInputService extends InputMethodService {
             && !uriPeriodPrimary();
     }
 
+    /** 只在 FlowIME 标准全拼 26 键及其英文层使用自用角标。 */
+    boolean flowLetterHints() {
+        int layout = imeLetterRows.drawnTouchLayout();
+        return keyboardLayer == KeyboardLayout.Layer.LETTERS
+            && FlowBottomRowLayout.active(layout, bottomRowStyle(layout))
+            && (dedicatedEnglish || (view == null || InputViewValuePolicy.scheme(view, -1) == InputSchemeTraits.QUANPIN)
+                && "none".equals(InputViewValuePolicy.textOr(view, "local_mode", "none")));
+    }
+
+    String letterCornerFace(String input) {
+        boolean flow = flowLetterHints();
+        boolean chinese = sendsChinesePunctuation();
+        String face = LetterHintTable.face(input, dedicatedEnglish, japaneseKeyfaces(),
+            chinese, punctuationMarks(), flow);
+        if (!flow || face == null) return face;
+        String hint = LetterHintTable.hint(input, dedicatedEnglish, true);
+        return chinese && LetterHintTable.flowRoutesThroughEngine(hint) ? face : fullWidthOutput(face);
+    }
+
     private boolean uriPeriodPrimary() {
         return QuickPunctuationPolicy.uriPeriodPrimary(dedicatedEnglish, editorInputType,
             commaSecondaryPeriod());
@@ -6353,13 +6372,12 @@ public final class MSIMEInputService extends InputMethodService {
 
     /** 26 键字母右上角的提示键面跟中文标点走（#7069）：设置页改「中文标点」、切换中英文、会话起来后 view 到达，这几种情形都不重建字母层，j k l v b 的键面在这里就地换成中文或 ASCII。工具面板和 Ctrl + . 走 toggleChinesePunctuation()，那里本来就重建键行，建键时已按当时状态取键面。键面相同时 setCornerHint 直接返回。「显示字母键角标」（本地设置变了就 render()，走到这里）关掉时清空键面，开回来时画回（#10587）。 */
     private void updateLetterCornerHints() {
-        boolean chinese = sendsChinesePunctuation();
         boolean shown = localSettings.bool(AndroidLocalSettings.LETTER_CORNER_HINTS);
         for (int index = 0; index < shuangpinKeyButtons.size(); index++) {
             String input = shuangpinKeyInputs.get(index);
             if (";".equals(input)) continue;
             shuangpinKeyButtons.get(index).setCornerHint(shown
-                ? LetterHintTable.face(input, dedicatedEnglish, japaneseKeyfaces(), chinese, punctuationMarks()) : null);
+                ? letterCornerFace(input) : null);
         }
         // 角标换完之后再对一遍键组：关掉角标时组里的键已经不画角标，内容域才能把它们去掉。
         imeKeyFaces.refresh();

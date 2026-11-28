@@ -260,7 +260,7 @@ final class ImeLetterRows {
     /**
      * 26 键字母键的手势，判定与 14/18 键共用 {@link GridKeyGesturePolicy}（#11822）：沿「滑动输入符号」的方向纵滑过「滑动距离」、且纵向位移大于横向时松手输入角标，滑回「滑动距离」的一半以内取消、松手什么都不输入（{@link SymbolSwipe}），再滑出去又输入角标，气泡跟着显示符号或把它画淡；中文反方向同样的纵滑打开选项并可继续拖选，英文和按大小写写字的方案反方向只是一次点按。长按英文键提供大小写、上下标和声调，中文键提供小写、大写与角标，按大小写写字的方案长按直接输入角标；长按不受滑动开关影响。关闭开关停用两种滑动。没触发手势时交给按钮点击；纵移超过 14 dp 却没触发手势（关闭滑动、没滑到「滑动距离」或英文反方向）时，即使位移让按钮取消了点击，松手仍补一次点按。按压按「按键弹出」显示气泡。
      *
-     * <p>候选栏可见（组字中，不含上屏后联想，见 {@link SwipeHintPolicy#tapsOnly}）时长按和滑动都等价于一次点按，按压中途出现候选栏也一样。只跟按下的那根手指：键距外落下的第二根手指会被框架并进这个键，不能因此取消这次按键。
+     * <p>候选栏可见（组字中，不含上屏后联想，见 {@link SwipeHintPolicy#tapsOnly}）时长按和滑动都等价于一次点按，按压中途出现候选栏也一样；FlowIME 标准 26 键仍允许沿主方向滑出角标，长按和反方向照旧受限。只跟按下的那根手指：键距外落下的第二根手指会被框架并进这个键，不能因此取消这次按键。
      *
      * <p>中文标点生效时（{@link MSIMEInputService#sendsChinesePunctuation}），Engine 会转写的那几个提示（( ) " ? !，见 {@link LetterHintTable#routesThroughEngine}）气泡显示中文键面，松手交给 {@link MSIMEInputService#punctuation}：组字中先按首选结束再接中文标点，智能标点、成对补全和引号交替都照常生效（#7069）。这里不走 `type()`，一次性 Shift 不会被一个标点用掉，与按字面上屏的其他提示一致。中文标点状态在手势触发时读，不在建键时记下，切换中文标点不必为此重建键行。
      *
@@ -274,7 +274,7 @@ final class ImeLetterRows {
             if (current.consumed() || !key.isPressed()) return;
             // 组字中候选栏出现时，长按也交给普通按键点击，避免误打开字母选项；上屏后联想不算组字。
             if (candidateTapsOnly()) {
-                current.composing();
+                current.composing(s.flowLetterHints());
                 return;
             }
             // 长按不看「按键弹出」：这是手势已触发的唯一提示。
@@ -293,13 +293,16 @@ final class ImeLetterRows {
                 case MotionEvent.ACTION_DOWN -> {
                     // 反方向打开选项只在中文；每次按下按当前状态重建。
                     boolean chinese = !s.dedicatedEnglish && !s.letterCaseSchemeActive();
+                    boolean flow = s.flowLetterHints();
+                    boolean composing = candidateTapsOnly();
                     current = new GridKeyGesturePolicy.Gesture(null, hint != null, chinese && hint != null);
                     gesture[0] = current;
                     String direction = touchPreference(AndroidLocalSettings.SWIPE_DOWN_SYMBOLS)
                         ? s.localSettings.choice(AndroidLocalSettings.SWIPE_SYMBOLS_DIRECTION) : null;
                     current.start(event.getPointerId(0), DimensionPolicy.fromPixels(s, event.getX()),
                         DimensionPolicy.fromPixels(s, event.getY()), direction,
-                        s.localSettings.integer(AndroidLocalSettings.SWIPE_SYMBOLS_DISTANCE), candidateTapsOnly());
+                        s.localSettings.integer(AndroidLocalSettings.SWIPE_SYMBOLS_DISTANCE), composing && !flow);
+                    if (composing && flow) current.composing(true);
                     s.imeLayoutRows.dismissNineKeyHoldOptions();
                     // 气泡读按下这一刻的键面：大小写变化是就地改键面（refreshLetterCase），建键时的键面可能已经过时。
                     if (touchPreference(AndroidLocalSettings.KEY_POPUP)) showKeyPreview(key, key.getText().toString());
@@ -314,7 +317,7 @@ final class ImeLetterRows {
                         s.imeLayoutRows.moveLetterOptions(key, event);
                         return true;
                     }
-                    if (candidateTapsOnly()) current.composing();
+                    if (candidateTapsOnly()) current.composing(s.flowLetterHints());
                     // 报的总是按下的那根手指、一根手指：见方法说明。
                     if (current.move(event.getPointerId(0), 1, DimensionPolicy.fromPixels(s, event.getX()),
                             DimensionPolicy.fromPixels(s, event.getY())))
@@ -324,7 +327,7 @@ final class ImeLetterRows {
                 case MotionEvent.ACTION_UP -> {
                     key.removeCallbacks(hold);
                     hideKeyPreview(key);
-                    if (candidateTapsOnly()) current.composing();
+                    if (candidateTapsOnly()) current.composing(s.flowLetterHints());
                     GridKeyGesturePolicy.Mode mode = current.mode();
                     if (mode == GridKeyGesturePolicy.Mode.PENDING) {
                         if (!current.forcesTap()) return false;
@@ -384,8 +387,7 @@ final class ImeLetterRows {
 
     /** 26 键角标此刻的键面：中文标点状态在手势触发时读。 */
     private String letterHintFace(String input) {
-        return LetterHintTable.face(input, s.dedicatedEnglish, s.japaneseKeyfaces(),
-            s.sendsChinesePunctuation(), s.punctuationMarks());
+        return s.letterCornerFace(input);
     }
 
     /** 第二行的缩进只在 9 键行出现；微软双拼分号或日语长音键占第十格时收起。 */
@@ -1024,8 +1026,7 @@ final class ImeLetterRows {
                 s.shuangpinKeyInputs.add(input);
                 // 键面随中文标点切换，之后由 render() 里的 updateLetterCornerHints 就地更新。「显示字母键角标」关掉时不画；手势按 input 查 LetterHintTable，不读键面，长按和滑动不受影响（#10587）。
                 hintButton.setCornerHint(standardLetters && touchPreference(AndroidLocalSettings.LETTER_CORNER_HINTS)
-                    ? LetterHintTable.face(input, s.dedicatedEnglish, s.japaneseKeyfaces(),
-                        s.sendsChinesePunctuation(), s.punctuationMarks()) : null);
+                    ? s.letterCornerFace(input) : null);
                 KeyboardTypographyPolicy.setKeyTextSize(hintButton, 22);
                 bindLetterGestures(hintButton, standardLetters ? input : null);
             } else {

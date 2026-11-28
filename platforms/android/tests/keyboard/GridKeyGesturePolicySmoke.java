@@ -38,6 +38,20 @@ public final class GridKeyGesturePolicySmoke {
         g.move(1, 2, 100, 100);
         check(g.mode() == Mode.CANCELLED, "取消状态下多指也取消");
 
+        g = gesture(null, UP, false);
+        g.composing(true);
+        g.move(1, 1, 100, 120);
+        check(g.mode() == Mode.PENDING && !g.hold() && !g.holdSymbol(),
+            "FlowIME 组字中反滑和长按不打开选项");
+        g.move(1, 1, 100, 80);
+        check(g.mode() == Mode.SYMBOL, "FlowIME 组字中主方向仍可滑出副键");
+        g.move(1, 1, 100, 100);
+        check(g.mode() == Mode.DISARMED, "FlowIME 组字中滑回取消");
+        g = gesture(null, null, false);
+        g.composing(true);
+        g.move(1, 1, 100, 80);
+        check(g.mode() == Mode.PENDING && g.forcesTap(), "关掉滑动仍只点按");
+
         // 反方向打开选项；下滑设置时方向对调。
         g = gesture(null, UP, false);
         check(g.move(1, 1, 100, 120) && g.mode() == Mode.OPTIONS, "反向下滑打开选项");

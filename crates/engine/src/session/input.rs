@@ -345,6 +345,10 @@ impl InputSession {
         session.punctuation.set_marks(options.punctuation_marks);
         session.punctuation_lock = options.punctuation_lock;
         session.learning_enabled = options.learning;
+        // 隐私输入框和关闭学习的会话均只使用通用空间模型。
+        if !options.learning {
+            session.engine.disable_flow_spatial_storage();
+        }
         session
             .engine
             .set_sentence_alternatives(options.sentence_alternatives);

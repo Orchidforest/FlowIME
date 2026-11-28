@@ -14,6 +14,14 @@ public final class LetterHintTable {
         Map.entry("z", "~"), Map.entry("x", "…"), Map.entry("c", "、"), Map.entry("v", "?"),
         Map.entry("b", "!"), Map.entry("n", "-"), Map.entry("m", "/"));
 
+    // 图中三行副键。数字仍用普通表，以下覆盖第二、三行。
+    private static final Map<String, String> FLOW = Map.ofEntries(
+        Map.entry("a", "~"), Map.entry("s", "@"), Map.entry("d", "#"), Map.entry("f", "$"),
+        Map.entry("g", "%"), Map.entry("h", "&"), Map.entry("j", "*"), Map.entry("k", "("),
+        Map.entry("l", ")"),
+        Map.entry("z", ","), Map.entry("x", "/"), Map.entry("c", "-"), Map.entry("v", "_"),
+        Map.entry("b", ":"), Map.entry("n", ";"), Map.entry("m", "、"));
+
     private LetterHintTable() { }
 
     /**
@@ -36,6 +44,15 @@ public final class LetterHintTable {
         if ("x".equals(normalized)) return "_";
         if ("c".equals(normalized)) return "`";
         return hint;
+    }
+
+    /** FlowIME 标准 26 键的副键；其它方案和布局沿用原表。 */
+    public static String hint(String letter, boolean english, boolean flow) {
+        if (flow && letter != null) {
+            String value = FLOW.get(TextPolicy.lowercase(letter));
+            if (value != null) return value;
+        }
+        return hint(letter, english);
     }
 
     /**
@@ -63,11 +80,21 @@ public final class LetterHintTable {
     /** 日语方案的角标键面走日文表，画什么 Engine 就上屏什么；其余方案按中文标点开关转写。 */
     public static String face(String letter, boolean english, boolean japanese, boolean chinesePunctuation,
             ChineseSymbolFaces.Marks marks) {
-        String hint = hint(letter, english);
+        return face(letter, english, japanese, chinesePunctuation, marks, false);
+    }
+
+    public static String face(String letter, boolean english, boolean japanese, boolean chinesePunctuation,
+            ChineseSymbolFaces.Marks marks, boolean flow) {
+        String hint = hint(letter, english, flow);
         if (hint == null || english) return hint;
         if (japanese) return ChineseSymbolFaces.japaneseFace(hint);
-        if (!chinesePunctuation) return hint;
+        if (!chinesePunctuation || (flow && !flowRoutesThroughEngine(hint))) return hint;
         return ChineseSymbolFaces.face(hint, true, marks);
+    }
+
+    /** 斜线和下划线是字面副键；逗号、冒号、分号和括号保留中文标点语义。 */
+    public static boolean flowRoutesThroughEngine(String hint) {
+        return hint != null && hint.length() == 1 && ",:;()".contains(hint);
     }
 
     /**

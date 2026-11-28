@@ -59,6 +59,7 @@ public final class GridKeyGesturePolicy {
         private String direction;
         private float thresholdDp = SwipeHintPolicy.THRESHOLD_DP;
         private boolean tapsOnly;
+        private boolean optionsBlocked;
         private boolean verticalTap;
         private int pointer;
         private float downX;
@@ -101,6 +102,7 @@ public final class GridKeyGesturePolicy {
             direction = symbolDirection;
             thresholdDp = symbolThresholdDp;
             tapsOnly = composing;
+            optionsBlocked = composing;
             verticalTap = false;
             mode = Mode.PENDING;
             heldSymbol = false;
@@ -109,7 +111,14 @@ public final class GridKeyGesturePolicy {
 
         /** 按压中途开始组字（另一根手指打了字）：还没触发手势时，之后的纵滑和长按都按点按处理。 */
         public void composing() {
-            if (mode == Mode.PENDING) tapsOnly = true;
+            composing(false);
+        }
+
+        /** FlowIME 全拼组字时仍可滑出副键，反向和长按都不开选项。 */
+        public void composing(boolean allowPrimarySymbol) {
+            if (mode != Mode.PENDING) return;
+            optionsBlocked = true;
+            if (!allowPrimarySymbol) tapsOnly = true;
         }
 
         /**
@@ -147,7 +156,7 @@ public final class GridKeyGesturePolicy {
                 selected = letter;
             } else if (!tapsOnly && hasSymbol && vertical(direction, thresholdDp, dx, dy)) {
                 mode = Mode.SYMBOL;
-            } else if (!tapsOnly && oppositeOptions && vertical(opposite(direction), thresholdDp, dx, dy)) {
+            } else if (!optionsBlocked && oppositeOptions && vertical(opposite(direction), thresholdDp, dx, dy)) {
                 mode = Mode.OPTIONS;
             } else if (vertical(SwipeHintPolicy.UP, SwipeHintPolicy.THRESHOLD_DP, dx, dy)
                     || vertical(SwipeHintPolicy.DOWN, SwipeHintPolicy.THRESHOLD_DP, dx, dy)) {
@@ -159,14 +168,14 @@ public final class GridKeyGesturePolicy {
 
         /** 长按计时到：空闲且还没触发手势时打开选项，返回 true；组字中或已触发其他手势时不做事。 */
         public boolean hold() {
-            if (mode != Mode.PENDING || tapsOnly) return false;
+            if (mode != Mode.PENDING || optionsBlocked) return false;
             mode = Mode.OPTIONS;
             return true;
         }
 
         /** 长按计时到、而这个键的长按直接输入角标（26 键按大小写写字的方案）：空闲且还没触发手势时锁定为符号，返回 true；组字中、已触发其他手势或没有角标时不做事。 */
         public boolean holdSymbol() {
-            if (mode != Mode.PENDING || tapsOnly || !hasSymbol) return false;
+            if (mode != Mode.PENDING || optionsBlocked || !hasSymbol) return false;
             mode = Mode.SYMBOL;
             heldSymbol = true;
             return true;

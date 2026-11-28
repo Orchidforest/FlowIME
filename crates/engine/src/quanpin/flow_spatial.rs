@@ -3,6 +3,9 @@
 //! 中文全拼的阈值、字词图边预算、样本准入属于本项目设计，尚未在真实用户上拟合。
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
+
+mod profiles;
 
 use crate::pinyin::segment::{cut_pinyin_greedy, is_complete_pinyin_input, join_segments, split_segments};
 use crate::touch::{KeyGeometry, KeyRect};
@@ -25,7 +28,7 @@ const MAX_KEY_COST_DELTA: f64 = 0.9;
 const MAX_DISTANCE: f64 = 1.15;
 const MAX_PLANNED: usize = 96;
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Stats {
     n: u32,
     sx: f64,
@@ -45,7 +48,7 @@ impl Stats {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 struct Bucket {
     count: u32,
     keys: [Stats; 26],
@@ -56,20 +59,47 @@ impl Default for Bucket {
     }
 }
 
-/// 当前引擎会话的本地模型。仅保存无序充分统计量，不保存文字或触点序列。
-/// 跨会话持久化及最终编辑器文本确认尚待独立实现。
+/// 当前布局的本地模型。持久化内容只有按键聚合统计，没有文字或触点序列。
 #[derive(Default)]
 pub(super) struct PersonalSpatial {
     rects: Option<[KeyRect; 26]>,
     buckets: VecDeque<Bucket>,
     offsets: [(f64, f64); 26],
     since_fit: u32,
+    journal: Option<PathBuf>,
+    learning_paused: bool,
 }
 
 impl PersonalSpatial {
+    pub(super) fn new(journal: Option<PathBuf>) -> Self {
+        Self { journal, ..Self::default() }
+    }
+
+    pub(super) fn disable_storage(&mut self) {
+        *self = Self { learning_paused: true, ..Self::default() };
+    }
+
     fn bind(&mut self, rects: &[KeyRect; 26]) {
         if self.rects.as_ref() != Some(rects) {
-            *self = Self { rects: Some(*rects), ..Self::default() };
+            self.rects = Some(*rects);
+            let buckets = self.journal.as_deref()
+                .and_then(|path| profiles::load(path, rects).ok()).unwrap_or_default();
+            self.restore(buckets);
+        }
+    }
+
+    fn restore(&mut self, buckets: VecDeque<Bucket>) {
+        self.buckets = buckets;
+        self.since_fit = 0;
+        self.refit();
+    }
+
+    fn apply(&mut self, observations: &[(usize, f64, f64)]) {
+        for &(key, dx, dy) in observations {
+            self.add(key, dx, dy);
+        }
+        if self.since_fit >= REFIT_EVERY && self.total() >= MIN_TRAINING {
+            self.refit();
         }
     }
 
@@ -114,6 +144,7 @@ impl PersonalSpatial {
     pub(super) fn learn(&mut self, request: &QueryRequest, chosen: &WordItem,
         retry: Option<&crate::touch::feedback::RetryTouch>, now: crate::time::Instant)
     {
+        if self.learning_paused { return; }
         let Some(geometry) = request.key_geometry.as_deref() else { return };
         let Some(rects) = geometry.flow_rects() else { return };
         let raw = request.raw_input.as_str();
@@ -161,12 +192,13 @@ impl PersonalSpatial {
         }
         if observations.is_empty() { return; }
         self.bind(rects);
-        for (key, dx, dy) in observations {
-            self.add(key, dx, dy);
+        if let Some(path) = self.journal.clone() {
+            if profiles::record(&path, rects, self, &observations).is_ok() {
+                return;
+            }
         }
-        if self.since_fit >= REFIT_EVERY && self.total() >= MIN_TRAINING {
-            self.refit();
-        }
+        // 写盘暂不可用也继续输入；保留本会话的统计。
+        self.apply(&observations);
     }
 
     fn observation(geometry: &crate::touch::KeyGeometry, rects: &[KeyRect; 26],
@@ -272,7 +304,7 @@ struct Path {
 /// 每个跨度在字符级束搜索中保留多个可能字母，不再整句查询两次。
 /// 全拼词格中的纠错边与字面边共同接受 n-gram/个人语言模型评分。
 /// 可在最多三个原音节内重新切分；插入、删除、错序仍由原算法处理。
-pub(super) fn plan(model: &PersonalSpatial, request: &QueryRequest) -> Vec<SpatialSpan> {
+pub(super) fn plan(model: &mut PersonalSpatial, request: &QueryRequest) -> Vec<SpatialSpan> {
     let raw = request.raw_input.as_str();
     let Some(geometry) = request.key_geometry.as_deref() else { return Vec::new() };
     let Some(rects) = geometry.flow_rects() else { return Vec::new() };
@@ -288,6 +320,7 @@ pub(super) fn plan(model: &PersonalSpatial, request: &QueryRequest) -> Vec<Spati
     }
     let segments = split_segments(&request.segmentation);
     if segments.is_empty() || segments.iter().any(|s| s.is_empty()) { return Vec::new(); }
+    if model.journal.is_some() { model.bind(rects); }
     let mut bounds = vec![0];
     for s in &segments { bounds.push(bounds.last().copied().unwrap_or(0) + s.len()); }
     let mut choices = Vec::with_capacity(raw.len());
@@ -418,17 +451,75 @@ mod tests {
     }
 
     #[test]
+    fn flow_spatial_retains_learning_across_sessions_and_isolates_key_sizes() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("user.db");
+        drop(crate::user_dictionary::journal::open_journal(&journal).unwrap());
+        let (_, request) = touched("lan", -5);
+        let chosen = WordItem::new("lan", "蓝", 100, crate::types::CandidateSource::Database, "lan");
+        let rects = request.key_geometry.as_ref().unwrap().flow_rects().unwrap();
+        let mut first = PersonalSpatial::new(Some(journal.clone()));
+        for _ in 0..40 {
+            first.learn(&request, &chosen, None, crate::time::Instant::now());
+        }
+        assert_eq!(first.total(), 120);
+        drop(first);
+
+        let mut second = PersonalSpatial::new(Some(journal.clone()));
+        plan(&mut second, &request);
+        assert_eq!(second.total(), 120, "the first query restores the layout");
+        for _ in 0..30 {
+            second.learn(&request, &chosen, None, crate::time::Instant::now());
+        }
+        assert_eq!(second.total(), 210);
+        let key_index = usize::from(b'l' - b'a');
+        let offset = second.offset(rects, key_index);
+        assert!(offset.0 < -0.05);
+
+        let mut wider = *rects;
+        wider[0][2] *= 1.1;
+        second.bind(&wider);
+        assert_eq!(second.total(), 0, "one wider key has a distinct layout");
+        profiles::record(&journal, &wider, &mut second, &[(0, 0.2, 0.0)]).unwrap();
+        assert_eq!(second.total(), 1);
+        plan(&mut second, &request);
+        assert_eq!(second.total(), 210, "switching back restores the original layout");
+        assert!((second.offset(rects, key_index).0 - offset.0).abs() < 0.01);
+
+        second.disable_storage();
+        plan(&mut second, &request);
+        second.learn(&request, &chosen, None, crate::time::Instant::now());
+        assert_eq!(second.total(), 0, "a private session neither loads nor learns");
+    }
+
+    #[test]
+    fn flow_spatial_writes_merge_with_another_session_using_the_same_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let journal = dir.path().join("user.db");
+        drop(crate::user_dictionary::journal::open_journal(&journal).unwrap());
+        let (_, request) = touched("lan", -5);
+        let chosen = WordItem::new("lan", "蓝", 100, crate::types::CandidateSource::Database, "lan");
+        let mut first = PersonalSpatial::new(Some(journal.clone()));
+        let mut second = PersonalSpatial::new(Some(journal));
+        plan(&mut first, &request);
+        plan(&mut second, &request);
+        first.learn(&request, &chosen, None, crate::time::Instant::now());
+        second.learn(&request, &chosen, None, crate::time::Instant::now());
+        assert_eq!(second.total(), 6, "the second session must not overwrite the first");
+    }
+
+    #[test]
     fn flow_spatial_boundary_and_two_edits_form_word_spans() {
-        let model = PersonalSpatial::default();
+        let mut model = PersonalSpatial::default();
         let (_, near) = touched("lanlan", -9);
         let mut near = near;
         near.segmentation = "lan'lan".into();
-        let spans = plan(&model, &near);
+        let spans = plan(&mut model, &near);
         assert!(spans.iter().any(|s| s.key == "kan'kan" && s.start == 0 && s.end == 2));
         let (_, center) = touched("lanlan", 0);
-        assert!(plan(&model, &center).is_empty());
+        assert!(plan(&mut model, &center).is_empty());
         near.enable_quanpin_autocorrect_neighbor = false;
-        assert!(plan(&model, &near).is_empty());
+        assert!(plan(&mut model, &near).is_empty());
     }
 
     #[test]

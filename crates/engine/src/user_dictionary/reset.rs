@@ -566,6 +566,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn flow_spatial_profile_is_removed_by_clear_learning() {
+        let temporary = tempfile::tempdir().unwrap();
+        let paths = paths(temporary.path());
+        sql(
+            &paths.resource(assets::MAIN_DICTIONARY),
+            "CREATE TABLE tbl_2_n(key TEXT,jp TEXT,value TEXT,weight INTEGER);",
+        );
+        sql(
+            &paths.resource(assets::ENGLISH_DICTIONARY),
+            "CREATE TABLE english_words(word TEXT,display TEXT,weight INTEGER);",
+        );
+        let journal = paths.user(assets::USER_JOURNAL);
+        crate::user_dictionary::journal::open_journal(&journal)
+            .unwrap()
+            .execute(
+                "INSERT INTO flow_spatial_profiles(profile,payload,touched) VALUES(x'01',x'02',1)",
+                [],
+            )
+            .unwrap();
+        reset_learned_data(&paths).unwrap();
+        assert_eq!(weight(&journal, "SELECT count(*) FROM flow_spatial_profiles"), Some(0));
+    }
+
     /// 重置学习数据连双拼按两键码学的纠错（#10018）一起清掉：新日志里两张表是空的，共用的纠错档案下次刷新就读不到旧记录。
     #[test]
     fn reset_clears_shuangpin_typo_learning() {

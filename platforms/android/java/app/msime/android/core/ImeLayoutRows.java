@@ -1199,8 +1199,7 @@ final class ImeLayoutRows {
     void showLetterOptions(Button anchor, String input) {
         String lower = input.toLowerCase(java.util.Locale.ROOT);
         String upper = input.toUpperCase(java.util.Locale.ROOT);
-        String hint = LetterHintTable.face(input, s.dedicatedEnglish, s.japaneseKeyfaces(),
-            s.sendsChinesePunctuation(), s.punctuationMarks());
+        String hint = s.letterCornerFace(input);
         java.util.List<String> choices = new java.util.ArrayList<>();
         choices.add(lower);
         if (!upper.equals(lower)) choices.add(upper);
@@ -1302,7 +1301,19 @@ final class ImeLayoutRows {
 
     /** 直接滑出角标与选项中的符号共用 Engine 标点路由，保留组字转换、引号和成对补全。 */
     void commitLetterHint(String input) {
-        commitHint(LetterHintTable.hint(input, s.dedicatedEnglish));
+        boolean flow = s.flowLetterHints();
+        String hint = LetterHintTable.hint(input, s.dedicatedEnglish, flow);
+        if (!flow) {
+            commitHint(hint);
+            return;
+        }
+        dismissNineKeyHoldOptions();
+        if (hint == null) return;
+        if (s.sendsChinesePunctuation() && LetterHintTable.flowRoutesThroughEngine(hint)
+                && s.punctuation(hint.charAt(0))) return;
+        // 数字和字面符号不把当前全拼原样上屏；先选定当前组合，再写副键。
+        if (s.hasEngineComposition() && !s.command(MSIMEInputService.FINISH_COMPOSITION_COMMAND)) return;
+        commitNineKeyLiteral(hint);
     }
 
     private void commitHint(String hint) {
@@ -1325,7 +1336,7 @@ final class ImeLayoutRows {
 
     /** 英文长按提供字符变体，O 另保留进入拼音键盘的动作。 */
     void showEnglishLetterOptions(Button anchor, String input) {
-        LinearLayout options = showChoiceOptions(anchor, EnglishLetterHoldPolicy.choices(input), choice -> {
+        LinearLayout options = showChoiceOptions(anchor, EnglishLetterHoldPolicy.choices(input, s.flowLetterHints()), choice -> {
             if (EnglishLetterHoldPolicy.PINYIN_KEYBOARD.equals(choice)) {
                 dismissNineKeyHoldOptions();
                 s.toggleInputLanguage();

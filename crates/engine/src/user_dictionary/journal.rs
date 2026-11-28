@@ -64,6 +64,8 @@ CREATE TABLE IF NOT EXISTS pinyin_autocorrect_suppressions(\
 input TEXT PRIMARY KEY,\
 commits INTEGER NOT NULL CHECK(commits >= 1),\
 updated_at INTEGER NOT NULL DEFAULT(unixepoch()));\
+CREATE TABLE IF NOT EXISTS flow_spatial_profiles(\
+profile BLOB PRIMARY KEY,payload BLOB NOT NULL,touched INTEGER NOT NULL) WITHOUT ROWID;\
 CREATE TABLE IF NOT EXISTS shuangpin_typo_counts(\
 profile TEXT NOT NULL,typed TEXT NOT NULL,intended TEXT NOT NULL,\
 accepted INTEGER NOT NULL DEFAULT 0 CHECK(accepted BETWEEN 0 AND 1000),\
@@ -957,6 +959,7 @@ mod tests {
             "pick_transitions",
             "pinyin_typo_counts",
             "pinyin_autocorrect_suppressions",
+            "flow_spatial_profiles",
             "shuangpin_typo_counts",
             "shuangpin_autocorrect_suppressions",
             "pinned_candidates",

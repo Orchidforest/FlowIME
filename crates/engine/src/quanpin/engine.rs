@@ -30,7 +30,10 @@ impl QuanpinEngine {
     pub fn new(paths: &RuntimePaths) -> Self {
         Self {
             dictionary: QuanpinDictionary::new(paths),
-            flow_spatial: Default::default(),
+            flow_spatial: super::flow_spatial::PersonalSpatial::new(
+                (cfg!(target_os = "android") && paths.user_data.is_absolute())
+                    .then(|| paths.user(crate::assets::USER_JOURNAL)),
+            ),
         }
     }
 
@@ -78,7 +81,7 @@ impl QuanpinEngine {
                 types,
                 request.fuzzy_pinyin,
             );
-            let spans = super::flow_spatial::plan(&self.flow_spatial, request);
+            let spans = super::flow_spatial::plan(&mut self.flow_spatial, request);
             self.dictionary.append_flow_spatial(request, &spans, &mut rows);
             return rows;
         }
@@ -159,6 +162,10 @@ impl QuanpinEngine {
             words,
             source,
         )
+    }
+
+    pub(crate) fn disable_flow_spatial_storage(&mut self) {
+        self.flow_spatial.disable_storage();
     }
 
     pub(crate) fn learn_flow_spatial(&mut self, request: &QueryRequest, chosen: &WordItem,

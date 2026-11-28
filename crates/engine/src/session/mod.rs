@@ -221,6 +221,12 @@ impl Session {
         self.input.engine.set_key_geometry(geometry);
     }
 
+    /// 当前会话剩余期间停用个性化触点学习；关闭隐私模式后由宿主重建会话。
+    pub fn pause_flow_spatial_learning(&mut self) {
+        self.input.flow_retry = None;
+        self.input.engine.disable_flow_spatial_storage();
+    }
+
     /// 按触点计价的参数；只有 Rust 侧（评测示例）调用，不经 FFI。
     pub fn set_touch_tuning(&mut self, tuning: TouchTuning) {
         self.input.engine.set_touch_tuning(tuning);

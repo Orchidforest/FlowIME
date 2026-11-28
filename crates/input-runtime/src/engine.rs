@@ -25,6 +25,8 @@ pub enum RuntimeError {
 pub trait InputEngine {
     /// 隐私输入禁止上屏后联想；不提供该能力的引擎没有状态可清。
     fn set_prediction_allowed(&mut self, _allowed: bool) {}
+    /// 隐私模式立即停用本会话的个性化触点学习。
+    fn pause_flow_spatial_learning(&mut self) {}
     /// 上屏后联想的词库续写多取一池留给模型排序，runtime 挂上或拿掉逐键打分器、换引擎时下发；没有联想的引擎忽略它。
     fn set_prediction_pool(&mut self, _enabled: bool) {}
     /// 整句读法至少解出几条留给逐键打分器比较（[`msime_engine::ordering::SENTENCE_POOL`]），0 是引擎的默认条数；时机同 [`Self::set_prediction_pool`]。没有整句的引擎忽略它。
@@ -336,6 +338,10 @@ pub enum SegmentCommand {
 impl InputEngine for Session {
     fn set_prediction_allowed(&mut self, allowed: bool) {
         Session::set_prediction_allowed(self, allowed);
+    }
+    #[deny(unconditional_recursion)]
+    fn pause_flow_spatial_learning(&mut self) {
+        Session::pause_flow_spatial_learning(self);
     }
     fn set_prediction_pool(&mut self, enabled: bool) {
         Session::set_prediction_pool(self, enabled);

@@ -267,6 +267,10 @@ impl ImeSession {
         &self.state.request
     }
 
+    pub(crate) fn disable_flow_spatial_storage(&mut self) {
+        self.registry.disable_flow_spatial_storage();
+    }
+
     pub(crate) fn learn_flow_spatial(&mut self, request: &QueryRequest, chosen: &WordItem,
         retry: Option<&crate::touch::feedback::RetryTouch>, now: crate::time::Instant) {
         self.registry.learn_flow_spatial(request, chosen, retry, now);

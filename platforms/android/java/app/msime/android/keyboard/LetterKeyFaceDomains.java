@@ -23,6 +23,8 @@ public final class LetterKeyFaceDomains {
             faces.add(lower);
             faces.add(lower.toUpperCase(Locale.ROOT));
             if (!layout.corners()) continue;
+            hints.add(LetterHintTable.hint(lower, true, true));
+            hints.add(LetterHintTable.face(lower, false, false, true, layout.marks(), true));
             for (boolean english : new boolean[] {false, true})
                 for (boolean japanese : new boolean[] {false, true})
                     for (boolean chinese : new boolean[] {false, true})
