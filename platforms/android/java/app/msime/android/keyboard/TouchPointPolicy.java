@@ -71,9 +71,11 @@ public final class TouchPointPolicy {
      */
     public static boolean usesTouch(boolean standardLetters, int scheme, String keyGrid,
             boolean dedicatedEnglish, String localMode, char output, boolean shifted, int geometryId) {
-        return standardLetters && scheme == InputSchemeTraits.SHUANGPIN && "none".equals(keyGrid)
+        return standardLetters && (scheme == InputSchemeTraits.SHUANGPIN
+                || scheme == InputSchemeTraits.QUANPIN) && "none".equals(keyGrid)
             && !dedicatedEnglish && "none".equals(localMode) && !shifted && geometryId != 0
-            && ((output >= 'a' && output <= 'z') || output == ';');
+            && ((output >= 'a' && output <= 'z')
+                || (scheme == InputSchemeTraits.SHUANGPIN && output == ';'));
     }
 
     /** 抬起点（键自己的坐标）是否还在键上：和 `View` 判断点击是否成立一样，四边各放宽 `slop`。候选可见时宿主替离键太远的抬起补的那次点击不带按下点。 */

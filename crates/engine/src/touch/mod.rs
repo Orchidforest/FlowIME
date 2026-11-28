@@ -229,6 +229,32 @@ impl KeyGeometry {
         Some((center, point))
     }
 
+    /// FlowSpatial：固定先验二维高斯的相对对数似然。真实几何归一到键宽/高单位。
+    /// 目前只用于全拼实验，不改变双拼的罚分和扫参结果。
+    pub(crate) fn flow_spatial_log_ratio(
+        &self,
+        pressed: u8,
+        touch: KeyTouch,
+        candidate: u8,
+    ) -> Option<f64> {
+        if pressed == candidate {
+            return None;
+        }
+        let (center, point) = self.pressed(pressed, touch)?;
+        let other = self.nearest_copy(candidate, point)?;
+        // 初始参数，尚未由真机数据拟合；后续替换为每键、每布局的个人分布。
+        let distance = |(cx, cy): (f32, f32)| {
+            let dx = (f64::from(point.0) - f64::from(cx)) / 0.30;
+            let dy = (f64::from(point.1) - f64::from(cy)) / 0.28;
+            dx * dx + dy * dy
+        };
+        let alternative = distance(other);
+        if alternative > 6.25 {
+            return None;
+        }
+        Some((distance(center) - alternative) * 0.5)
+    }
+
     /// 按在 `pressed` 上、落点是 `touch` 时，把这一键换成 `candidate` 的罚分。候选键取离落点最近的实例，所以分离键盘上的重复键各自就近。`pressed` 或 `candidate` 不在几何里时为 `None`。
     pub fn penalty(
         &self,

@@ -967,6 +967,8 @@ impl ImeSession {
         if let Some(shuangpin) = self.scheme.as_shuangpin_mut() {
             shuangpin.set_helpcode_uppercase_triggers(triggers);
             shuangpin.set_key_geometry(geometry);
+        } else if let Scheme::Quanpin(quanpin) = &mut self.scheme {
+            quanpin.set_key_geometry(geometry);
         }
     }
 
@@ -980,10 +982,12 @@ impl ImeSession {
         self.touch_tuning = tuning;
     }
 
-    /// 紧接着的那一次 `handle_key` 的触点；只有双拼方案收，其余方案没有触点可用。
+    /// 紧接着的那一次 `handle_key` 的触点；26 键全拼和双拼方案使用。
     pub fn set_pending_touch(&mut self, touch: Option<KeyTouch>) {
         if let Some(shuangpin) = self.scheme.as_shuangpin_mut() {
             shuangpin.set_pending_touch(touch);
+        } else if let Scheme::Quanpin(quanpin) = &mut self.scheme {
+            quanpin.set_pending_touch(touch);
         }
     }
 
@@ -1241,6 +1245,8 @@ impl ImeSession {
         }
         request.enable_quanpin_autocorrect_transposition = false;
         request.enable_quanpin_autocorrect_neighbor = false;
+        request.key_touches.clear();
+        request.key_geometry = None;
         QuanpinScheme::apply_literal_segmentation(request);
     }
 

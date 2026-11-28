@@ -70,12 +70,14 @@ impl QuanpinEngine {
             0
         };
         if helpcode_length == 0 {
-            return self.dictionary.query(
+            let mut rows = self.dictionary.query(
                 &request.raw_input,
                 &request.segmentation,
                 types,
                 request.fuzzy_pinyin,
             );
+            super::flow_spatial::augment(&mut self.dictionary, request, &mut rows);
+            return rows;
         }
 
         let base = strip_active_helpcodes(&request.raw_input, &request.raw_input_with_cases);

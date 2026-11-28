@@ -5,7 +5,10 @@ public final class TouchPointPolicySmoke {
         int shuangpin = 1;
         check(TouchPointPolicy.usesTouch(true, shuangpin, "none", false, "none", 'f', false, 3), "a 26-key double-pinyin letter carries its touch-down");
         check(TouchPointPolicy.usesTouch(true, shuangpin, "none", false, "none", ';', false, 3), "the Microsoft ing key carries its touch-down");
-        check(!TouchPointPolicy.usesTouch(true, 0, "none", false, "none", 'f', false, 3), "quanpin keeps msime_client_character");
+        check(TouchPointPolicy.usesTouch(true, 0, "none", false, "none", 'f', false, 3), "quanpin carries touch-down");
+        check(!TouchPointPolicy.usesTouch(true, 0, "none", false, "none", ';', false, 3), "quanpin semicolon is punctuation");
+        check(!TouchPointPolicy.usesTouch(true, 0, "none", true, "none", 'f', false, 3), "quanpin English excludes touch");
+        check(!TouchPointPolicy.usesTouch(true, 0, "nine_key", false, "none", 'f', false, 3), "quanpin grid excludes touch");
         check(!TouchPointPolicy.usesTouch(true, 2, "none", false, "none", 'f', false, 3), "wubi keeps msime_client_character");
         check(!TouchPointPolicy.usesTouch(false, shuangpin, "none", false, "none", 'f', false, 3), "symbol, nine-key and other surfaces do not");
         check(!TouchPointPolicy.usesTouch(true, shuangpin, "fourteen_key", false, "none", 'f', false, 3), "14-key grids do not");

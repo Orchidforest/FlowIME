@@ -5,6 +5,7 @@ pub mod engine;
 #[cfg(test)]
 pub(crate) mod fixture;
 mod fuzzy_completion_order;
+mod flow_spatial;
 pub mod scheme;
 pub mod series;
 pub mod typo_edges;

@@ -41,6 +41,8 @@ jobs:
           test -x "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner"
           bash scripts/rustup-install.sh aarch64-linux-android
           bash platforms/windows/bootstrap-vcpkg.sh
+      - name: Test FlowSpatial full-pinyin correction
+        run: cargo test --locked -p msime-engine --lib flow_spatial
       - name: Resolve Gradle build classpath
         run: bash platforms/android/resolve-gradle-classpath.sh
       - name: Prepare bundled wordbooks and locked resources
@@ -56,7 +58,7 @@ jobs:
           test -s "$apk"
           "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
           mkdir -p dist
-          cp "$apk" dist/FlowIME-0.1.0-alpha-arm64.apk
+          cp "$apk" dist/FlowIME-0.1.0-alpha-spatial-arm64.apk
           "$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt" dump badging "$apk" > dist/apk-info.txt
           grep -F "package: name='app.flowime.android'" dist/apk-info.txt
           (cd dist && sha256sum *.apk > SHA256SUMS)

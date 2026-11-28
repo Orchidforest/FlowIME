@@ -4,6 +4,8 @@ use crate::pinyin::active_helpcode::{detect_active_helpcode_length, strip_active
 use crate::pinyin::segment::{cut_pinyin_by_mode, join_segments, CutMode};
 use crate::shuangpin::query::{apply_segmentation_cases_into, remove_manual_delimiters};
 use crate::types::{QueryRequest, SchemeKey, SchemeType};
+use crate::touch::{KeyGeometry, KeyTouch};
+use std::sync::Arc;
 
 fn replace_string(target: &mut String, source: String) {
     if target.capacity() == 0 {
@@ -16,6 +18,10 @@ fn replace_string(target: &mut String, source: String) {
 #[derive(Debug, Clone, Default)]
 pub struct QuanpinScheme {
     raw: String,
+    // 触点只在当前组字期间保存，与原始按键逐字节对齐。
+    touches: Vec<Option<KeyTouch>>,
+    pending_touch: Option<KeyTouch>,
+    key_geometry: Option<Arc<KeyGeometry>>,
 }
 
 impl QuanpinScheme {
@@ -25,24 +31,60 @@ impl QuanpinScheme {
 
     pub fn reset(&mut self) {
         self.raw.clear();
+        self.touches.clear();
+        self.pending_touch = None;
+    }
+
+    pub(crate) fn set_key_geometry(&mut self, geometry: Option<Arc<KeyGeometry>>) {
+        if self.key_geometry != geometry {
+            self.touches.clear();
+            self.pending_touch = None;
+        }
+        self.key_geometry = geometry;
+    }
+
+    pub(crate) fn set_pending_touch(&mut self, touch: Option<KeyTouch>) {
+        self.pending_touch = touch.filter(|_| self.key_geometry.is_some());
+    }
+
+    fn push_touch(&mut self, touch: Option<KeyTouch>) {
+        if self.touches.is_empty() {
+            if touch.is_none() {
+                return;
+            }
+            self.touches.resize(self.raw.len() - 1, None);
+        }
+        self.touches.push(touch);
     }
 
     /// Letters keep their case; `'` is appended unless the last character already is one; Backspace pops; Escape and Return reset.
     pub fn handle_key(&mut self, key: SchemeKey) -> bool {
+        let touch = self.pending_touch.take();
         match key {
             SchemeKey::Letter(letter) if letter.is_ascii_alphabetic() => {
                 self.raw.push(char::from(letter));
+                self.push_touch(touch.filter(|_| letter.is_ascii_lowercase()));
                 true
             }
             SchemeKey::Apostrophe => {
                 if !self.raw.ends_with('\'') {
                     self.raw.push('\'');
+                    self.push_touch(None);
                     true
                 } else {
                     false
                 }
             }
-            SchemeKey::Backspace => self.raw.pop().is_some(),
+            SchemeKey::Backspace => {
+                let removed = self.raw.pop().is_some();
+                if removed {
+                    self.touches.truncate(self.raw.len());
+                    if !self.touches.iter().any(Option::is_some) {
+                        self.touches.clear();
+                    }
+                }
+                removed
+            }
             SchemeKey::Letter(_)
             | SchemeKey::Semicolon
             | SchemeKey::Minus
@@ -61,6 +103,16 @@ impl QuanpinScheme {
     /// 将全拼请求写入已有存储，避免逐键刷新重复分配按键和切分字符串。
     pub fn build_request_into(&self, request: &mut QueryRequest) {
         Self::build_request_from_raw_into(&self.raw, &self.raw, request);
+        if request.valid
+            && self.raw.bytes().all(|b| b.is_ascii_lowercase())
+            && self.touches.len() == self.raw.len()
+            && self.touches.iter().any(Option::is_some)
+        {
+            if let Some(geometry) = &self.key_geometry {
+                request.key_touches.extend_from_slice(&self.touches);
+                request.key_geometry = Some(Arc::clone(geometry));
+            }
+        }
     }
 
     /// 从原文直接写入查询请求，光标前缀查询不必创建临时方案。
@@ -70,6 +122,8 @@ impl QuanpinScheme {
         request: &mut QueryRequest,
     ) {
         request.scheme = SchemeType::Quanpin;
+        request.key_touches.clear();
+        request.key_geometry = None;
         request.raw_input.clear();
         request.raw_input.extend(
             raw.bytes()
@@ -97,6 +151,11 @@ impl QuanpinScheme {
         } else {
             raw_with_cases
         };
+        // 光标编辑、部分选词及撤销可能重排字符；第一版保守地丢弃旧触点。
+        if self.raw != source {
+            self.touches.clear();
+        }
+        self.pending_touch = None;
         self.raw.clear();
         self.raw.reserve(source.len());
         self.raw.push_str(source);
