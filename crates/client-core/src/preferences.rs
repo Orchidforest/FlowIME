@@ -5023,7 +5023,7 @@ impl Default for Preferences {
             translation_ai: false,
             translation_ai_migrated: true,
             keyboard_reranker_migrated: true,
-            usage_reporting: true,
+            usage_reporting: false,
             usage_reporting_consent: None,
             update_channel: UpdateChannel::Stable,
         }

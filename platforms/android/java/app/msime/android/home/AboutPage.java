@@ -91,9 +91,10 @@ public final class AboutPage extends DetailPage {
     @Override protected void buildContent(LinearLayout column, Bundle args) {
         Context context = requireContext();
         boolean play = UpdateJobService.updatedByPlay(context);
-        sectionColumn(column, "应用").addView(header(context, play));
+        boolean flow = AppEdition.current().isFlow();
+        sectionColumn(column, "应用").addView(header(context, play || flow));
 
-        if (!play) {
+        if (!play && !flow) {
             GroupCard updates = GroupCard.add(sectionColumn(column, "应用"), "更新");
             updates.toggle("自动更新", null, UpdateJobService.autoUpdate(context),
                 this::setAutoUpdate).help("每天在联网时检查一次，下载好后通知你安装");
@@ -120,9 +121,16 @@ public final class AboutPage extends DetailPage {
         });
 
         GroupCard links = GroupCard.add(sectionColumn(column, "链接"), null).withDividers(Ui.ROW_PADDING_H);
-        links.nav("官网", null, "msime.app", () -> openLink(context, SITE));
-        links.nav("项目主页", null, "github.com/metasequoiaime/msime", () -> openLink(context, REPOSITORY));
-        links.nav("隐私政策", null, null, () -> openLink(context, PRIVACY));
+        if (flow) {
+            links.nav("项目主页", null, "github.com/Orchidforest/FlowIME",
+                () -> openLink(context, "https://github.com/Orchidforest/FlowIME"));
+            links.nav("上游项目", null, "水杉输入法", () -> openLink(context, REPOSITORY));
+            links.nav("上游隐私政策", null, null, () -> openLink(context, PRIVACY));
+        } else {
+            links.nav("官网", null, "msime.app", () -> openLink(context, SITE));
+            links.nav("项目主页", null, "github.com/metasequoiaime/msime", () -> openLink(context, REPOSITORY));
+            links.nav("隐私政策", null, null, () -> openLink(context, PRIVACY));
+        }
         GroupCard.Row licences = links.nav("开源许可", null, null, this::showLicences);
         if (play) {
             links.nav("给我们评分", null, null, () -> openLink(context,

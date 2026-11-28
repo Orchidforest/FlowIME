@@ -1,0 +1,49 @@
+{
+  "description": "初始人工验收样例，未证明上游存在缺陷；歧义输入须结合上下文。",
+  "cases": [
+    {
+      "input": "womeilanqingchu",
+      "expected": [
+        "我没看清楚"
+      ],
+      "kind": "adjacent-key",
+      "context": "光线太暗，"
+    },
+    {
+      "input": "xian",
+      "expected": [
+        "先",
+        "西安"
+      ],
+      "kind": "segmentation-ambiguity"
+    },
+    {
+      "input": "woxiangshuijiao",
+      "expected": [
+        "我想睡觉"
+      ],
+      "kind": "sentence"
+    },
+    {
+      "input": "jintain",
+      "expected": [
+        "今天"
+      ],
+      "kind": "transposition"
+    },
+    {
+      "input": "wsm",
+      "expected": [
+        "为什么"
+      ],
+      "kind": "abbreviation"
+    },
+    {
+      "input": "anzhuo15",
+      "expected": [
+        "安卓15"
+      ],
+      "kind": "mixed-input"
+    }
+  ]
+}

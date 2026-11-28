@@ -19,6 +19,8 @@ public final class AccountIdentity {
      * <p>A saved session, even an expired one, makes this a local read; a refused or failed request is left for the next start or for the first feature that needs a token. Only the locally generated subject and secret are sent, never input.
      */
     public static void register(Context context) {
+        // 独立测试版不在首次启动时向上游注册账号。
+        if (AppEdition.current().isFlow()) return;
         if (!REGISTERING.compareAndSet(false, true)) return;
         Context application = context.getApplicationContext();
         try {

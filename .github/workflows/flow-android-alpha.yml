@@ -1,0 +1,69 @@
+name: FlowIME Android alpha
+on:
+  push:
+    branches: [flow/v0.1-alpha]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: flow-android-alpha-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      MSIME_EDITION: pinyin
+      MSIME_ANDROID_ABIS: arm64-v8a
+      MSIME_ANDROID_OMIT_ON_DEMAND: '1'
+      MSIME_REQUIRE_WORDBOOKS: '1'
+      GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=6 -Dorg.gradle.internal.repository.initial.backoff=5000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record source and available space
+        run: |
+          git rev-parse HEAD
+          cat platforms/android/version.txt
+          df -h /
+          java -version
+      - name: Install pinned Android tools
+        run: |
+          bash platforms/android/install-ndk.sh
+          # GitHub runner 的 sdkmanager 不保证在 PATH 内，沿用上游的绝对路径。
+          if [[ ! -f "$ANDROID_SDK_ROOT/platforms/android-36/android.jar" || ! -x "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" ]]; then
+            { yes || true; } | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;35.0.0"
+          fi
+          test -f "$ANDROID_SDK_ROOT/platforms/android-36/android.jar"
+          test -x "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner"
+          bash scripts/rustup-install.sh aarch64-linux-android
+          bash platforms/windows/bootstrap-vcpkg.sh
+      - name: Resolve Gradle build classpath
+        run: bash platforms/android/resolve-gradle-classpath.sh
+      - name: Prepare bundled wordbooks and locked resources
+        run: |
+          python3 scripts/fetch_wordbooks.py
+          mkdir -p target/resources
+          resource_dir="$(cargo run --quiet -p msime-client-core --example install_resources --locked -- target/resources)"
+          printf 'FLOW_RESOURCE_DIR=%s\n' "$resource_dir" >> "$GITHUB_ENV"
+      - name: Build FlowIME alpha APK with development key
+        run: |
+          bash platforms/android/build-apk.sh "$FLOW_RESOURCE_DIR"
+          apk=target/android/msime-android-pinyin.apk
+          test -s "$apk"
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk"
+          mkdir -p dist
+          cp "$apk" dist/FlowIME-0.1.0-alpha-arm64.apk
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt" dump badging "$apk" > dist/apk-info.txt
+          grep -F "package: name='app.flowime.android'" dist/apk-info.txt
+          (cd dist && sha256sum *.apk > SHA256SUMS)
+      - name: Upload installable APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FlowIME-alpha-arm64-${{ github.run_number }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

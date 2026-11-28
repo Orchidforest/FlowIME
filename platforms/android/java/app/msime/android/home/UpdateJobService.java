@@ -49,7 +49,7 @@ public final class UpdateJobService extends JobService {
 
     @Override public boolean onStartJob(JobParameters params) {
         Context context = getApplicationContext();
-        if (!autoUpdate(context) || updatedByPlay(context)) return false;
+        if (!autoUpdate(context) || updatedByPlay(context) || AppEdition.current().isFlow()) return false;
         worker = ThreadPolicy.namedThread("msime-update-job", () -> {
             boolean retry = false;
             try {
@@ -106,6 +106,7 @@ public final class UpdateJobService extends JobService {
 
     /** 保存开关并相应地排上或取消每天一次的任务。 */
     static void setAutoUpdate(Context context, boolean enabled) {
+        if (AppEdition.current().isFlow()) enabled = false;
         store(context).edit().putBoolean(KEY_AUTO, enabled).apply();
         JobScheduler scheduler = context.getSystemService(JobScheduler.class);
         if (scheduler == null) return;

@@ -77,11 +77,13 @@ public final class Telemetry {
 
     /** 应用进程独立采集，不创建输入会话；重复打开窗口仍沿用当前捕获身份。 */
     public static void start(Context context) {
+        if (AppEdition.current().isFlow()) return;
         activate(context.getApplicationContext(), false);
     }
 
     /** 键盘进程开始一次生命周期，同时观察隐藏期间发生的同意变更。 */
     public static void beginInputSession(Context context) {
+        if (AppEdition.current().isFlow()) return;
         activate(context.getApplicationContext(), true);
     }
 
@@ -106,6 +108,7 @@ public final class Telemetry {
 
     /** 键盘显示或设置窗口回到前台时恢复授权轮询，先立即核对一次。交给观察线程执行，主线程不等生命周期锁。 */
     public static void resumeConsentWatch(Context context) {
+        if (AppEdition.current().isFlow()) return;
         Context app = context.getApplicationContext();
         OBSERVER.execute(() -> setConsentWatch(app, true));
     }
@@ -134,6 +137,7 @@ public final class Telemetry {
 
     /** The keyboard was shown. Flushes at most every few hours; call on the main thread. */
     public static void inputViewShown(Context context) {
+        if (AppEdition.current().isFlow()) return;
         long now = System.currentTimeMillis();
         if (now - lastInputFlush < INPUT_FLUSH_INTERVAL_MILLIS) return;
         lastInputFlush = now;
@@ -143,6 +147,7 @@ public final class Telemetry {
 
     /** 正常结束只结束本次会话；先停止观察，排队的准备和过期回调不能在结束后重新武装。 */
     public static void endInputSession(Context context) {
+        if (AppEdition.current().isFlow()) return;
         Context app = context.getApplicationContext();
         String endingSession;
         synchronized (Telemetry.class) {
@@ -162,6 +167,7 @@ public final class Telemetry {
 
     /** 偏好已保存；回调只触发重新核对，迟到的关闭通知不能清空重新授权后的队列。设置页在主线程上调用，而核对要取跨进程文件锁、经 JNI 读写偏好并落盘，所以交给串行的观察线程，与轮询按序执行；撤回前晚写的旧记录由共享代次拒收。 */
     public static void setEnabled(Context context, boolean value) {
+        if (AppEdition.current().isFlow()) return;
         Context app = context.getApplicationContext();
         consentGeneration.incrementAndGet();
         OBSERVER.execute(() -> applyPreference(app, value));
