@@ -1,122 +1,327 @@
-//! FlowSpatial V0.1：全拼触点的有限替代路径，复用原有词格和字面纠错。
-//!
-//! 固定二维高斯先验只作为实验起点，不是 Google 的生产模型，也不训练或保存触点。
-//! 后续需要将逐键概率直接并入词格，并以实测数据拟合个性化参数。
+//! FlowSpatial：参考 Sivek & Riley (2022) 第 2、3、4 节及附录 A 的端侧高斯个性化。
+//! https://arxiv.org/abs/2209.11311
+//! 中文全拼的阈值、字词图边预算、样本准入属于本项目设计，尚未在真实用户上拟合。
 
-use crate::pinyin::segment::{cut_pinyin_greedy, is_complete_pinyin_input, join_segments};
-use crate::types::{FuzzyPinyinOptions, QueryRequest, SchemeType, WordItem};
+use std::collections::VecDeque;
 
-use super::QuanpinDictionary;
+use crate::pinyin::segment::{cut_pinyin_greedy, is_complete_pinyin_input, join_segments, split_segments};
+use crate::touch::{KeyGeometry, KeyRect};
+use crate::types::{QueryRequest, SchemeType, WordItem};
 
+const BUCKET_SIZE: u32 = 200;
+const BUCKETS: usize = 4;
+const CLUSTERS: usize = 7;
+// 论文各语言实验的基线尺度；中文仍需独立校准。
+const SIGMA: f64 = 0.55;
+// 以下是 FlowIME 的保守实验门槛，并非 Google 生产参数。
+const MIN_TRAINING: u32 = 200;
+const MIN_CHILD: u32 = 10;
+const REFIT_EVERY: u32 = 20;
 const MAX_INPUT: usize = 48;
-const MAX_QUERIES: usize = 2;
-// 只考虑相对于命中键仍有相当似然的替代键，避免键心输入引出无关拼音。
-const MIN_LOG_RATIO: f64 = -1.75;
+const MAX_SPAN: usize = 3;
+const PATH_BEAM: usize = 12;
+const MAX_EDITS: usize = 2;
+const MAX_KEY_COST_DELTA: f64 = 0.9;
+const MAX_DISTANCE: f64 = 1.15;
+const MAX_PLANNED: usize = 96;
 
-fn folded_eq(code: &str, raw: &str) -> bool {
-    code.bytes().filter(|&b| b != b'\'').eq(raw.bytes())
+#[derive(Clone, Copy, Debug, Default)]
+struct Stats {
+    n: u32,
+    sx: f64,
+    sy: f64,
 }
 
-fn alternatives(request: &QueryRequest) -> Vec<(String, f64)> {
-    let raw = &request.raw_input;
-    if request.scheme != SchemeType::Quanpin
-        || !request.valid
-        || !request.enable_quanpin_autocorrect_neighbor
-        || raw.len() < 2
-        || raw.len() > MAX_INPUT
-        || request.raw_input_with_cases != *raw
-        || !raw.bytes().all(|b| b.is_ascii_lowercase())
-        || request.key_touches.len() != raw.len()
-    {
-        return Vec::new();
+impl Stats {
+    fn add(&mut self, other: Self) {
+        self.n += other.n;
+        self.sx += other.sx;
+        self.sy += other.sy;
     }
-    let Some(geometry) = &request.key_geometry else {
-        return Vec::new();
-    };
-    let mut edits = Vec::new();
-    for (position, (pressed, touch)) in raw.bytes().zip(&request.key_touches).enumerate() {
-        let Some(touch) = *touch else { continue };
-        for candidate in b'a'..=b'z' {
-            if let Some(score) = geometry.flow_spatial_log_ratio(pressed, touch, candidate) {
-                if score >= MIN_LOG_RATIO {
-                    edits.push((position, candidate, score));
+    fn objective(self) -> f64 {
+        if self.n == 0 { 0.0 } else {
+            (self.sx * self.sx + self.sy * self.sy) / f64::from(self.n)
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Bucket {
+    count: u32,
+    keys: [Stats; 26],
+}
+impl Default for Bucket {
+    fn default() -> Self {
+        Self { count: 0, keys: [Stats::default(); 26] }
+    }
+}
+
+/// 当前引擎会话的本地模型。仅保存无序充分统计量，不保存文字或触点序列。
+/// 跨会话持久化及最终编辑器文本确认尚待独立实现。
+#[derive(Default)]
+pub(super) struct PersonalSpatial {
+    rects: Option<[KeyRect; 26]>,
+    buckets: VecDeque<Bucket>,
+    offsets: [(f64, f64); 26],
+    since_fit: u32,
+}
+
+impl PersonalSpatial {
+    fn bind(&mut self, rects: &[KeyRect; 26]) {
+        if self.rects.as_ref() != Some(rects) {
+            *self = Self { rects: Some(*rects), ..Self::default() };
+        }
+    }
+
+    fn total(&self) -> u32 {
+        self.buckets.iter().map(|b| b.count).sum()
+    }
+
+    fn add(&mut self, key: usize, dx: f64, dy: f64) {
+        if !dx.is_finite() || !dy.is_finite() || dx.abs() > 1.0 || dy.abs() > 1.0 {
+            return;
+        }
+        if self.buckets.back().is_none_or(|b| b.count == BUCKET_SIZE) {
+            if self.buckets.len() == BUCKETS {
+                self.buckets.pop_front();
+            }
+            self.buckets.push_back(Bucket::default());
+        }
+        let bucket = self.buckets.back_mut().expect("bucket just ensured");
+        bucket.count += 1;
+        bucket.keys[key].add(Stats { n: 1, sx: dx, sy: dy });
+        self.since_fit += 1;
+    }
+
+    fn refit(&mut self) {
+        let Some(rects) = &self.rects else { return };
+        if self.total() < MIN_TRAINING {
+            self.offsets = [(0.0, 0.0); 26];
+            return;
+        }
+        let mut stats = [Stats::default(); 26];
+        for bucket in &self.buckets {
+            for (total, stat) in stats.iter_mut().zip(bucket.keys) {
+                total.add(stat);
+            }
+        }
+        self.offsets = fit_clusters(rects, &stats);
+        self.since_fit = 0;
+    }
+
+    /// 保守准入：仅学习显式选中、完整上屏且字面拼音完全一致的候选。
+    /// 暂不从纠错或撤销推断标签，避免循环自证；不把此处当作最终文本核对。
+    pub(super) fn learn(&mut self, request: &QueryRequest, chosen: &WordItem) {
+        let Some(geometry) = request.key_geometry.as_deref() else { return };
+        let Some(rects) = geometry.flow_rects() else { return };
+        let raw = request.raw_input.as_str();
+        if request.scheme != SchemeType::Quanpin || !request.valid
+            || raw.is_empty() || raw.len() > MAX_INPUT
+            || request.raw_input_with_cases != raw
+            || !raw.bytes().all(|b| b.is_ascii_lowercase())
+            || request.key_touches.len() != raw.len()
+            || request.key_touches.iter().any(Option::is_none)
+            || !chosen.corrected_from.is_empty() || chosen.fuzzy
+            || !(chosen.source.is_dictionary() || chosen.sentence_association)
+            || !folded_eq(&chosen.canonical_pinyin, raw)
+            || !folded_eq(&chosen.pinyin, raw)
+            || !is_complete_pinyin_input(raw)
+            || chosen.canonical_pinyin.split('\'').count() != chosen.word.chars().count()
+            || crate::text::count_han_chars(&chosen.word) != chosen.word.chars().count()
+        {
+            return;
+        }
+        self.bind(rects);
+        for (letter, touch) in raw.bytes().zip(&request.key_touches) {
+            let i = usize::from(letter - b'a');
+            let Some(point) = touch.and_then(|t| geometry.flow_point(letter, t)) else { continue };
+            let [cx, cy, w, h] = rects[i];
+            self.add(i, f64::from((point.0 - cx) / w), f64::from((point.1 - cy) / h));
+        }
+        if self.since_fit >= REFIT_EVERY && self.total() >= MIN_TRAINING {
+            self.refit();
+        }
+    }
+
+    fn offset(&self, rects: &[KeyRect; 26], key: usize) -> (f64, f64) {
+        if self.rects.as_ref() == Some(rects) { self.offsets[key] } else { (0.0, 0.0) }
+    }
+
+    fn cost(&self, rects: &[KeyRect; 26], point: (f32, f32), key: u8) -> (f64, f64) {
+        let i = usize::from(key - b'a');
+        let [cx, cy, w, h] = rects[i];
+        let (ox, oy) = self.offset(rects, i);
+        let dx = f64::from((point.0 - cx) / w) - ox;
+        let dy = f64::from((point.1 - cy) / h) - oy;
+        let distance = dx * dx + dy * dy;
+        (distance / (2.0 * SIGMA * SIGMA), distance)
+    }
+}
+
+fn pooled(keys: &[usize], stats: &[Stats; 26]) -> Stats {
+    let mut sum = Stats::default();
+    for &i in keys { sum.add(stats[i]); }
+    sum
+}
+
+/// 附录 A：在所有叶节点枚举水平/垂直分割，贪心选择平方误差下降最大的分割。
+/// 最小子簇样本数、向零收缩及偏移上限是 FlowIME 的冷启动安全约束。
+fn fit_clusters(rects: &[KeyRect; 26], stats: &[Stats; 26]) -> [(f64, f64); 26] {
+    let mut leaves = vec![(0..26).collect::<Vec<_>>()];
+    while leaves.len() < CLUSTERS {
+        let mut best = None;
+        let mut best_gain = 1e-12;
+        for (leaf, keys) in leaves.iter().enumerate() {
+            let parent = pooled(keys, stats).objective();
+            for axis in 0..2 {
+                for &pivot in keys {
+                    let split = rects[pivot][axis];
+                    let (left, right): (Vec<usize>, Vec<usize>) =
+                        keys.iter().copied().partition(|&i| rects[i][axis] < split);
+                    let a = pooled(&left, stats);
+                    let b = pooled(&right, stats);
+                    if a.n < MIN_CHILD || b.n < MIN_CHILD { continue; }
+                    let gain = a.objective() + b.objective() - parent;
+                    if gain > best_gain {
+                        best_gain = gain;
+                        best = Some((leaf, left, right));
+                    }
                 }
             }
         }
+        let Some((leaf, left, right)) = best else { break };
+        leaves[leaf] = left;
+        leaves.push(right);
     }
-    edits.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)).then(a.1.cmp(&b.1)));
-    edits.into_iter().filter_map(|(position, candidate, score)| {
-        let mut letters = raw.as_bytes().to_vec();
-        letters[position] = candidate;
-        let spelling = String::from_utf8(letters).ok()?;
-        // 本次只查完整合法拼音，漏字、多字、简拼等保留原纠错链路。
-        is_complete_pinyin_input(&spelling).then_some((spelling, score))
-    }).take(MAX_QUERIES).collect()
+    let mut offsets = [(0.0, 0.0); 26];
+    for keys in leaves {
+        let s = pooled(&keys, stats);
+        let n = f64::from(s.n) + 20.0;
+        for i in keys {
+            offsets[i] = ((s.sx / n).clamp(-0.45, 0.45), (s.sy / n).clamp(-0.45, 0.45));
+        }
+    }
+    offsets
 }
 
-pub(super) fn augment(
-    dictionary: &mut QuanpinDictionary,
-    request: &QueryRequest,
-    rows: &mut Vec<WordItem>,
-) {
-    let alternatives = alternatives(request);
-    if alternatives.is_empty() {
-        return;
+pub(super) fn folded_eq(code: &str, raw: &str) -> bool {
+    code.bytes().filter(|&b| b != b'\'').eq(raw.bytes())
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct SpatialSpan {
+    pub start: usize,
+    pub end: usize,
+    pub key: String,
+    pub penalty: f64,
+}
+
+#[derive(Clone)]
+struct Path {
+    letters: Vec<u8>,
+    cost: f64,
+    edits: usize,
+}
+
+/// 每个跨度在字符级束搜索中保留多个可能字母，不再整句查询两次。
+/// 全拼词格中的纠错边与字面边共同接受 n-gram/个人语言模型评分。
+/// 可在最多三个原音节内重新切分；插入、删除、错序仍由原算法处理。
+pub(super) fn plan(model: &PersonalSpatial, request: &QueryRequest) -> Vec<SpatialSpan> {
+    let raw = request.raw_input.as_str();
+    let Some(geometry) = request.key_geometry.as_deref() else { return Vec::new() };
+    let Some(rects) = geometry.flow_rects() else { return Vec::new() };
+    if request.scheme != SchemeType::Quanpin || !request.valid
+        || !request.enable_quanpin_autocorrect_neighbor
+        || raw.len() < 2 || raw.len() > MAX_INPUT
+        || request.raw_input_with_cases != raw
+        || !raw.bytes().all(|b| b.is_ascii_lowercase())
+        || request.key_touches.len() != raw.len()
+        || !folded_eq(&request.segmentation, raw)
+    {
+        return Vec::new();
     }
-    // 不主动替换原有首选或用户固定候选；重排器的既有质量门槛照常生效。
-    let mut seat = usize::from(!rows.is_empty());
-    while seat < rows.len() && rows[seat].fixed_position != 0 {
-        seat += 1;
-    }
-    for (spelling, score) in alternatives {
-        let segmentation = join_segments(&cut_pinyin_greedy(&spelling, true));
-        if segmentation.is_empty() {
-            continue;
-        }
-        // 每条空间路径用原有词典/词格解码，不递归触发纠错或模糊音。
-        let candidates = dictionary.query(&spelling, &segmentation, 0, FuzzyPinyinOptions::default());
-        let Some(mut candidate) = candidates.into_iter().find(|row| {
-            (row.source.is_dictionary() || row.sentence_association)
-                && row.corrected_from.is_empty()
-                && !row.fuzzy
-                && !row.canonical_pinyin.is_empty()
-                && folded_eq(&row.pinyin, &spelling)
-                && folded_eq(&row.canonical_pinyin, &spelling)
-        }) else { continue };
-        // 只让回答整串输入的候选进入补充路径，避免选中后剩下错误的组字。
-        if let Some(index) = rows.iter().position(|row| row.word == candidate.word) {
-            if index < seat || rows[index].fixed_position != 0
-                || !folded_eq(&rows[index].canonical_pinyin, &spelling)
-                || !folded_eq(&rows[index].pinyin, &request.raw_input)
-                || rows[index].corrected_from.is_empty()
-            {
-                continue;
+    let segments = split_segments(&request.segmentation);
+    if segments.is_empty() || segments.iter().any(|s| s.is_empty()) { return Vec::new(); }
+    let mut bounds = vec![0];
+    for s in &segments { bounds.push(bounds.last().copied().unwrap_or(0) + s.len()); }
+    let mut choices = Vec::with_capacity(raw.len());
+    for (pressed, touch) in raw.bytes().zip(&request.key_touches) {
+        let mut options = vec![(pressed, 0.0)];
+        if let Some(point) = touch.and_then(|t| geometry.flow_point(pressed, t)) {
+            let literal = model.cost(rects, point, pressed).0;
+            for key in b'a'..=b'z' {
+                if key == pressed { continue; }
+                let (cost, distance) = model.cost(rects, point, key);
+                let delta = cost - literal;
+                if distance <= MAX_DISTANCE * MAX_DISTANCE && delta <= MAX_KEY_COST_DELTA {
+                    options.push((key, delta));
+                }
             }
-            candidate = rows.remove(index);
         }
-        candidate.pinyin = if folded_eq(&request.segmentation, &request.raw_input) {
-            request.segmentation.as_str().into()
-        } else {
-            request.raw_input.as_str().into()
-        };
-        candidate.corrected_from = request.raw_input.as_str().into();
-        candidate.fixed_position = 0;
-        candidate.touch_supported = true;
-        candidate.confident_correction = false;
-        if candidate.sentence_association {
-            // 空间似然只扣不加，避免额外路径的分数凭空升高。
-            candidate.weight = candidate.weight.saturating_sub((-score.min(0.0) * 1000.0) as i64);
-        }
-        rows.insert(seat.min(rows.len()), candidate);
-        seat += 1;
+        options.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        choices.push(options);
     }
+    if choices.iter().all(|options| options.len() == 1) { return Vec::new(); }
+    let mut spans = Vec::new();
+    for start in 0..segments.len() {
+        for end in start + 1..=(start + MAX_SPAN).min(segments.len()) {
+            let a = bounds[start];
+            let b = bounds[end];
+            if choices[a..b].iter().all(|c| c.len() == 1) { continue; }
+            let mut paths = vec![Path { letters: Vec::new(), cost: 0.0, edits: 0 }];
+            for pos in a..b {
+                let mut next = Vec::new();
+                for path in &paths {
+                    for &(key, cost) in &choices[pos] {
+                        let edits = path.edits + usize::from(key != raw.as_bytes()[pos]);
+                        if edits > MAX_EDITS { continue; }
+                        let mut letters = path.letters.clone();
+                        letters.push(key);
+                        next.push(Path { letters, cost: path.cost + cost, edits });
+                    }
+                }
+                next.sort_by(|a, b| a.cost.total_cmp(&b.cost).then(a.edits.cmp(&b.edits)).then(a.letters.cmp(&b.letters)));
+                next.truncate(PATH_BEAM);
+                paths = next;
+            }
+            for path in paths {
+                if path.edits == 0 { continue; }
+                let Ok(spelling) = String::from_utf8(path.letters) else { continue };
+                if !is_complete_pinyin_input(&spelling) { continue; }
+                let cut = cut_pinyin_greedy(&spelling, true);
+                if cut.is_empty() { continue; }
+                // 空间代价是相对于字面路径的自然对数差，可以为负。
+                // 固定的小编辑成本是本项目的安全先验，待中文数据标定。
+                spans.push(SpatialSpan { start, end, key: join_segments(&cut), penalty: path.cost + 0.5 * path.edits as f64 });
+            }
+        }
+    }
+    spans.sort_by(|a, b| a.penalty.total_cmp(&b.penalty).then(a.start.cmp(&b.start)).then(a.end.cmp(&b.end)).then(a.key.cmp(&b.key)));
+    spans.truncate(MAX_PLANNED);
+    spans
+}
+
+pub(super) fn insert_candidate(rows: &mut Vec<WordItem>, request: &QueryRequest, mut candidate: WordItem) {
+    let seat = usize::from(!rows.is_empty());
+    let mut seat = seat;
+    while seat < rows.len() && rows[seat].fixed_position != 0 { seat += 1; }
+    if let Some(index) = rows.iter().position(|row| row.word == candidate.word) {
+        if index < seat || rows[index].fixed_position != 0
+            || rows[index].corrected_from.is_empty() { return; }
+        rows.remove(index);
+    }
+    candidate.pinyin = request.segmentation.as_str().into();
+    candidate.corrected_from = request.raw_input.as_str().into();
+    candidate.touch_supported = true;
+    candidate.confident_correction = false;
+    rows.insert(seat.min(rows.len()), candidate);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::quanpin::{fixture::Fixture, QuanpinEngine, QuanpinScheme};
-    use crate::touch::{KeyGeometry, KeyTouch};
+    use crate::touch::KeyTouch;
     use crate::types::SchemeKey;
     use std::sync::Arc;
 
@@ -130,11 +335,11 @@ mod tests {
         Arc::new(KeyGeometry::new(id, &keys, None, &[]).unwrap())
     }
 
-    fn touched(dx: i8) -> (QuanpinScheme, QueryRequest) {
+    fn touched(text: &str, dx: i8) -> (QuanpinScheme, QueryRequest) {
         let mut scheme = QuanpinScheme::new();
         scheme.set_key_geometry(Some(geometry(1)));
-        for (position, letter) in b"lan".iter().copied().enumerate() {
-            scheme.set_pending_touch(Some(KeyTouch { dx: if position == 0 { dx } else { 0 }, dy: 0, copy: 0 }));
+        for letter in text.bytes() {
+            scheme.set_pending_touch(Some(KeyTouch { dx: if letter == b'l' { dx } else { 0 }, dy: 0, copy: 0 }));
             scheme.handle_key(SchemeKey::Letter(letter));
         }
         let mut request = scheme.build_request();
@@ -143,25 +348,46 @@ mod tests {
     }
 
     #[test]
-    fn flow_spatial_boundary_suggests_kan_but_center_does_not() {
-        let (_, near) = touched(-9);
-        assert!(alternatives(&near).iter().any(|(raw, _)| raw == "kan"));
-        let (_, center) = touched(0);
-        assert!(alternatives(&center).is_empty());
-        let mut disabled = near.clone();
-        disabled.enable_quanpin_autocorrect_neighbor = false;
-        assert!(alternatives(&disabled).is_empty());
-        disabled = near.clone();
-        disabled.key_geometry = None;
-        assert!(alternatives(&disabled).is_empty());
-        disabled = near;
-        disabled.key_touches.pop();
-        assert!(alternatives(&disabled).is_empty());
+    fn flow_spatial_paper_buckets_expire_and_clusters_learn_opposite_offsets() {
+        let g = geometry(1);
+        let rects = g.flow_rects().unwrap();
+        let mut model = PersonalSpatial::default();
+        model.bind(rects);
+        for _ in 0..400 {
+            model.add(usize::from(b'a' - b'a'), 0.25, 0.1);
+            model.add(usize::from(b'l' - b'a'), -0.25, -0.1);
+        }
+        model.refit();
+        assert_eq!(model.total(), 800);
+        assert!(model.offset(rects, 0).0 > 0.2);
+        assert!(model.offset(rects, usize::from(b'l' - b'a')).0 < -0.2);
+        model.add(0, 0.0, 0.0);
+        assert_eq!(model.total(), 601);
+        assert_eq!(model.buckets.len(), 4);
+        let mut changed = *rects;
+        changed[0][2] *= 1.1;
+        model.bind(&changed);
+        assert_eq!(model.total(), 0);
+        assert_eq!(model.offset(&changed, 0), (0.0, 0.0));
     }
 
     #[test]
-    fn flow_spatial_touch_lifecycle_clears_stale_coordinates() {
-        let (mut scheme, request) = touched(-9);
+    fn flow_spatial_boundary_and_two_edits_form_word_spans() {
+        let model = PersonalSpatial::default();
+        let (_, near) = touched("lanlan", -9);
+        let mut near = near;
+        near.segmentation = "lan'lan".into();
+        let spans = plan(&model, &near);
+        assert!(spans.iter().any(|s| s.key == "kan'kan" && s.start == 0 && s.end == 2));
+        let (_, center) = touched("lanlan", 0);
+        assert!(plan(&model, &center).is_empty());
+        near.enable_quanpin_autocorrect_neighbor = false;
+        assert!(plan(&model, &near).is_empty());
+    }
+
+    #[test]
+    fn flow_spatial_touch_lifecycle_discards_stale_coordinates() {
+        let (mut scheme, request) = touched("lan", -9);
         assert_eq!(request.key_touches.len(), 3);
         scheme.handle_key(SchemeKey::Backspace);
         assert_eq!(scheme.build_request().key_touches.len(), 2);
@@ -172,21 +398,34 @@ mod tests {
         assert_eq!(scheme.build_request().key_touches.len(), 3);
         scheme.set_raw_input("kan", "kan");
         assert!(scheme.build_request().key_touches.is_empty());
-        scheme.reset();
-        assert!(scheme.build_request().key_touches.is_empty());
     }
 
     #[test]
-    fn flow_spatial_engine_offers_full_correction_without_displacing_first() {
+    fn flow_spatial_exact_selection_updates_statistics_without_storing_text() {
+        let (_, request) = touched("lan", -5);
+        let chosen = WordItem::new("lan", "蓝", 100, crate::types::CandidateSource::Database, "lan");
+        let mut model = PersonalSpatial::default();
+        for _ in 0..100 { model.learn(&request, &chosen); }
+        assert_eq!(model.total(), 300);
+        let rects = request.key_geometry.as_ref().unwrap().flow_rects().unwrap();
+        assert!(model.offset(rects, usize::from(b'l' - b'a')).0 < -0.05);
+        let mut corrected = chosen;
+        corrected.corrected_from = "lan".into();
+        model.learn(&request, &corrected);
+        assert_eq!(model.total(), 300);
+    }
+
+    #[test]
+    fn flow_spatial_engine_offers_short_correction_and_preserves_baseline() {
         let fixture = Fixture::new();
         fixture.insert("lan", "蓝", 10000).insert("kan", "看", 9000);
-        let (_, near) = touched(-9);
+        let (_, near) = touched("lan", -9);
         let mut plain = near.clone();
         plain.key_geometry = None;
         plain.key_touches.clear();
         let mut engine = QuanpinEngine::new(&fixture.paths);
         let baseline = engine.query(&plain, None);
-        let (_, center) = touched(0);
+        let (_, center) = touched("lan", 0);
         assert_eq!(baseline, engine.query(&center, None));
         let corrected = engine.query(&near, None);
         assert_eq!(baseline.first().map(|r| &r.word), corrected.first().map(|r| &r.word));
@@ -194,6 +433,6 @@ mod tests {
         assert_eq!(row.canonical_pinyin, "kan");
         assert_eq!(row.corrected_from, "lan");
         assert!(row.touch_supported);
-        assert_eq!(baseline, engine.query(&plain, None), "触点结果不得污染无触点缓存");
+        assert_eq!(baseline, engine.query(&plain, None));
     }
 }

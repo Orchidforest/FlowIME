@@ -267,6 +267,10 @@ impl ImeSession {
         &self.state.request
     }
 
+    pub(crate) fn learn_flow_spatial(&mut self, request: &QueryRequest, chosen: &WordItem) {
+        self.registry.learn_flow_spatial(request, chosen);
+    }
+
     pub fn preedit(&self) -> &str {
         &self.state.preedit
     }

@@ -348,6 +348,65 @@ impl QuanpinDictionary {
         dictionary
     }
 
+    /// 空间候选单独解码，不写入字面整句/系列缓存；字典跨度行仍复用原缓存。
+    pub(super) fn append_flow_spatial(
+        &mut self,
+        request: &crate::types::QueryRequest,
+        spans: &[super::flow_spatial::SpatialSpan],
+        rows: &mut Vec<WordItem>,
+    ) {
+        if spans.is_empty() {
+            return;
+        }
+        let segments = split_segments(&request.segmentation);
+        let edges = super::typo_edges::lookup_flow_spatial_edges(
+            &self.database, &mut self.typo_span_cache, spans,
+        );
+        if edges.is_empty() {
+            return;
+        }
+        if segments.len() < 3 {
+            // 一、二音节尚不走旧整句纠错器；在完整词条中联合计算词频和空间代价。
+            let best = edges.iter().filter(|edge| edge.start == 0 && edge.end == segments.len()
+                && !edge.value.is_empty() && !self.offensive_words().is_offensive(&edge.value))
+                .max_by(|a, b| ((a.weight.max(1) as f64).ln() - a.penalty)
+                    .total_cmp(&((b.weight.max(1) as f64).ln() - b.penalty)));
+            if let Some(edge) = best {
+                let row = WordItem::new(&request.segmentation, &edge.value, edge.weight,
+                    CandidateSource::Database, &edge.key);
+                super::flow_spatial::insert_candidate(rows, request, row);
+            }
+            return;
+        }
+        let personal = Arc::clone(&self.personal);
+        let model = personal.model();
+        let mut options = self.sentence_tables.options(self.sentence_alternatives);
+        options.personal = Some(&*model);
+        options.bigram_memo = Some(&self.bigram_memo);
+        options.opens_sentence = crate::lattice::decode::opens_sentence(&self.rescoring_context);
+        options.typo_beam = options.typo_beam.max(12);
+        let span_limit = options.span_limit;
+        let database = &self.database;
+        let cache = &mut self.lattice_span_cache;
+        let mut lookup = |span: &[String]| cached_lattice_span(database, cache, span, span_limit);
+        // 纠错边直接和字面边进入同一词格束搜索。不能把这个结果写入无触点缓存。
+        let mut typo_source = |_: &SentencePath| edges.clone();
+        let decoded = crate::lattice::merge::decode_lattice_with_typo_policy(
+            &segments, &mut lookup, &options, Some(&mut typo_source), true, None,
+        );
+        if let Some(typo) = decoded.and_then(|d| d.typo) {
+            // 实验阶段只展示有竞争力的纠错句，不主动推翻引擎原首选。
+            if typo.score + 6.0 < typo.literal_score {
+                return;
+            }
+            let mut row = WordItem::new(&request.segmentation, typo.sentence,
+                (typo.score * 1000.0) as i64, CandidateSource::Generated, typo.key);
+            row.sentence_association = true;
+            row.sentence_words = typo.words;
+            super::flow_spatial::insert_candidate(rows, request, row);
+        }
+    }
+
     /// `query_exact`, the fuzzy merge and letter-count sort, then autocorrect marking (QD:1711-1735). `segmentation` may be empty.
     pub fn query(
         &mut self,

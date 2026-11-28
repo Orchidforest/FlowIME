@@ -544,6 +544,20 @@ pub(crate) fn collect_span_typo_edges<'t>(
     lookup_planned_edges(database, span_cache, &planned)
 }
 
+pub(super) fn lookup_flow_spatial_edges(
+    database: &PinyinDatabase,
+    span_cache: &mut FifoCache<String, Vec<DictRow>>,
+    spans: &[super::flow_spatial::SpatialSpan],
+) -> Vec<TypoEdge> {
+    let planned: Vec<PlannedKey> = spans.iter().map(|span| PlannedKey {
+        start: span.start,
+        end: span.end,
+        key: span.key.clone(),
+        penalty: span.penalty,
+    }).collect();
+    lookup_planned_edges(database, span_cache, &planned)
+}
+
 fn lookup_planned_edges(
     database: &PinyinDatabase,
     span_cache: &mut FifoCache<String, Vec<DictRow>>,

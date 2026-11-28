@@ -298,6 +298,12 @@ impl ProviderRegistry {
         table.cloned().unwrap_or_default()
     }
 
+    pub(crate) fn learn_flow_spatial(&mut self, request: &QueryRequest, chosen: &WordItem) {
+        if let Some(quanpin) = &mut self.quanpin {
+            quanpin.learn_flow_spatial(request, chosen);
+        }
+    }
+
     /// 全拼词典里每个键最好那一行的权重，供滑行输入使用；会话没有全拼 provider 时为空。
     pub fn quanpin_best_weights(&self, keys: &[String]) -> HashMap<String, i64> {
         self.quanpin

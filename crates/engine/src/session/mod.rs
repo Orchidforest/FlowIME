@@ -528,7 +528,28 @@ impl Session {
             self.predict_after_commit(selected, &result);
             return result;
         }
+        // 只有明确选词且整段实际提交成功时才提供高置信训练标签。
+        // 不在原始键入、自动上屏或隐私/禁学习会话中更新模型。
+        let spatial_sample = if self.input.learning_enabled
+            && !self.input.dedicated_english
+            && self.input.local_mode == LocalInputMode::None
+            && self.key_grid.is_none()
+            && self.input.engine.request().scheme == SchemeType::Quanpin
+            && !self.input.engine.request().key_touches.is_empty()
+        {
+            self.snapshot().candidates.get(index).cloned()
+                .map(|candidate| (self.input.engine.request().clone(), candidate))
+        } else {
+            None
+        };
         let result = self.input.select_candidate(index);
+        if let Some((request, candidate)) = spatial_sample {
+            if !self.input.has_composition()
+                && result.commit.as_deref() == Some(candidate.word.as_str())
+            {
+                self.input.engine.learn_flow_spatial(&request, &candidate);
+            }
+        }
         self.predict_after_commit(selected, &result);
         result
     }

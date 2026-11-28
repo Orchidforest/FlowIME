@@ -96,7 +96,7 @@ pub(crate) fn decode_lattice(
     decode_lattice_with_typo_policy(syllables, lookup, options, typo_source, false, resume)
 }
 
-fn decode_lattice_with_typo_policy(
+pub(crate) fn decode_lattice_with_typo_policy(
     syllables: &[String],
     lookup: &mut LatticeLookup<'_>,
     options: &LatticeOptions<'_>,

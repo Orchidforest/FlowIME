@@ -31,6 +31,8 @@ pub struct KeyGeometry {
     keys: Vec<(u8, f32, f32)>,
     /// `unit` 和 `keys` 的内容指纹（[`Self::fingerprint`]），构造时算好。
     fingerprint: u64,
+    // 独立保留真实宽高，个性化全拼依论文按候选键自己的宽高归一。
+    flow_rects: [KeyRect; 26],
 }
 
 /// 宿主给的一个键：`[cx, cy, w, h]`，宿主坐标。
@@ -123,6 +125,7 @@ impl KeyGeometry {
             unit,
             keys: normalized_keys,
             fingerprint,
+            flow_rects: keys.map(|[cx, cy, w, h]| [cx / unit.0, cy / unit.1, w / unit.0, h / unit.1]),
         })
     }
 
@@ -229,30 +232,18 @@ impl KeyGeometry {
         Some((center, point))
     }
 
-    /// FlowSpatial：固定先验二维高斯的相对对数似然。真实几何归一到键宽/高单位。
-    /// 目前只用于全拼实验，不改变双拼的罚分和扫参结果。
-    pub(crate) fn flow_spatial_log_ratio(
-        &self,
-        pressed: u8,
-        touch: KeyTouch,
-        candidate: u8,
-    ) -> Option<f64> {
-        if pressed == candidate {
+    /// 全拼空间模型所需的逐键几何。分离键盘与微软双拼不进入本实验。
+    pub(crate) fn flow_rects(&self) -> Option<&[KeyRect; 26]> {
+        (self.keys.len() == 26 && self.flow_rects.iter().all(|r|
+            r[2].is_finite() && r[3].is_finite() && r[2] > 0.0 && r[3] > 0.0))
+            .then_some(&self.flow_rects)
+    }
+
+    pub(crate) fn flow_point(&self, pressed: u8, touch: KeyTouch) -> Option<(f32, f32)> {
+        if touch.copy != 0 {
             return None;
         }
-        let (center, point) = self.pressed(pressed, touch)?;
-        let other = self.nearest_copy(candidate, point)?;
-        // 初始参数，尚未由真机数据拟合；后续替换为每键、每布局的个人分布。
-        let distance = |(cx, cy): (f32, f32)| {
-            let dx = (f64::from(point.0) - f64::from(cx)) / 0.30;
-            let dy = (f64::from(point.1) - f64::from(cy)) / 0.28;
-            dx * dx + dy * dy
-        };
-        let alternative = distance(other);
-        if alternative > 6.25 {
-            return None;
-        }
-        Some((distance(center) - alternative) * 0.5)
+        self.pressed(pressed, touch).map(|(_, point)| point)
     }
 
     /// 按在 `pressed` 上、落点是 `touch` 时，把这一键换成 `candidate` 的罚分。候选键取离落点最近的实例，所以分离键盘上的重复键各自就近。`pressed` 或 `candidate` 不在几何里时为 `None`。

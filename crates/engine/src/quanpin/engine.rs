@@ -19,6 +19,7 @@ use super::QuanpinDictionary;
 
 pub struct QuanpinEngine {
     dictionary: QuanpinDictionary,
+    flow_spatial: super::flow_spatial::PersonalSpatial,
 }
 
 #[cfg(test)]
@@ -29,6 +30,7 @@ impl QuanpinEngine {
     pub fn new(paths: &RuntimePaths) -> Self {
         Self {
             dictionary: QuanpinDictionary::new(paths),
+            flow_spatial: Default::default(),
         }
     }
 
@@ -76,7 +78,8 @@ impl QuanpinEngine {
                 types,
                 request.fuzzy_pinyin,
             );
-            super::flow_spatial::augment(&mut self.dictionary, request, &mut rows);
+            let spans = super::flow_spatial::plan(&self.flow_spatial, request);
+            self.dictionary.append_flow_spatial(request, &spans, &mut rows);
             return rows;
         }
 
@@ -156,6 +159,10 @@ impl QuanpinEngine {
             words,
             source,
         )
+    }
+
+    pub(crate) fn learn_flow_spatial(&mut self, request: &QueryRequest, chosen: &WordItem) {
+        self.flow_spatial.learn(request, chosen);
     }
 
     pub fn clear_online_candidates(&mut self, source: CandidateSource) {
